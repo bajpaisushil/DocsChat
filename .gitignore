@@ -14,12 +14,15 @@ build/
 *.tsbuildinfo
 next-env.d.ts
 
-# Runtime data
+# Runtime data (uploaded files, encryption key, downloaded model weights)
 data/
+.data/
 uploads/
 storage/
 .cache/
 models-cache/
+.models/
+*.traineddata
 
 # Tests / tooling
 coverage/

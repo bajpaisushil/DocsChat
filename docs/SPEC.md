@@ -210,7 +210,7 @@ blockquotes each ending with its citation. `answerStatus='passages_only'`, `prov
   First-token timeout 25 s (cloud) / 90 s (local); idle timeout between tokens 30 s / 60 s. Circuit breaker per
   provider: 3 consecutive failures → open 60 s; `auth` → open 10 min. `aborted` never falls back.
   Mid-stream failure after text was emitted → `reset` then next provider. `fallbackReason` is human readable
-  ("Claude Opus 5.5 was rate-limited, so OpenAI gpt-5-mini answered").
+  ("Claude Opus 5.5 was rate-limited, so OpenAI gpt-6.2-sol answered").
 
 ## 9. HTTP API (`src/routes`) — JSON unless noted; all `/api/*` except auth/health require a session
 | Method & path | Body → Response | Notes |

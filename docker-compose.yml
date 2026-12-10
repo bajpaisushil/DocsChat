@@ -1,0 +1,119 @@
+# Starts everything: Postgres with pgvector, the API, the ingestion worker, the web app and a
+# local Ollama server for offline answers.
+#
+#   docker compose up --build        then open http://localhost:3000
+#
+# Optional: put ANTHROPIC_API_KEY / OPENAI_API_KEY / XAI_API_KEY in a .env file next to this
+# one. Without any key the app still answers, using a local model you can install from the
+# app's status panel, or by quoting the matching passages directly.
+
+name: docschat
+
+x-app-build: &app-build
+  context: .
+  target: api
+
+x-app-env: &app-env
+  DATABASE_URL: postgres://docschat:${APP_DB_PASSWORD:-docschat}@db:5432/docschat
+  DEPLOYMENT: docker
+  APP_ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
+  OLLAMA_URL: http://ollama:11434
+  DATA_DIR: /data
+  MODEL_CACHE_DIR: /app/.models
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-docschat}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d docschat']
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  api:
+    build: *app-build
+    image: docschat-api:local
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *app-env
+      JOB_RUNNER: worker
+    volumes:
+      - appdata:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+      interval: 5s
+      timeout: 3s
+      start_period: 60s
+      retries: 30
+
+  worker:
+    build: *app-build
+    image: docschat-api:local
+    restart: unless-stopped
+    command: ['node', 'dist/worker.js']
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *app-env
+      JOB_RUNNER: worker
+    volumes:
+      - appdata:/data
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      target: web
+      args:
+        API_INTERNAL_URL: http://api:4000
+    image: docschat-web:local
+    restart: unless-stopped
+    ports:
+      - '${WEB_PORT:-3000}:3000'
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # Optional local model runtime (CPU-only build of Ollama, see the Dockerfile). The app works
+  # without it: `docker compose up --build db api worker web` skips it.
+  ollama:
+    build:
+      context: .
+      target: ollama
+    image: docschat-ollama:local
+    restart: unless-stopped
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ['CMD', 'ollama', 'list']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:
+  appdata:
+  ollama:

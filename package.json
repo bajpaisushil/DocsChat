@@ -2,7 +2,7 @@
   "name": "docschat",
   "version": "1.0.0",
   "private": true,
-  "description": "Chat with your documents — private, cited, version-aware RAG.",
+  "description": "Chat with your documents \u2014 private, cited, version-aware RAG.",
   "type": "module",
   "workspaces": [
     "packages/*",
@@ -14,7 +14,7 @@
   "scripts": {
     "dev": "concurrently -k -n api,worker,web -c blue,magenta,green \"npm run dev -w @docschat/api\" \"npm run dev:worker -w @docschat/api\" \"npm run dev -w @docschat/web\"",
     "build": "npm run build -w @docschat/api && npm run build -w @docschat/web",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p scripts/tsconfig.json",
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test -w @docschat/api",
     "e2e": "npm run e2e -w @docschat/web",
