@@ -1,11 +1,6 @@
-import type {
-  AnswerStatus,
-  ChatStage,
-  PrivacyMode,
-  ProviderId,
-  SentenceCheck,
-  VerificationDTO,
-} from '@docschat/shared';
+import type { AnswerStatus, ChatStage, ProviderId, SentenceCheck, VerificationDTO } from '@docschat/shared';
+import type { ChainOptions, LlmChain } from '../llm/types.js';
+import type { Embedder, Reranker } from '../ml/types.js';
 
 /* ================================================================================================
  * Question-answering contracts
@@ -80,7 +75,8 @@ export interface PriorTurn {
 
 export interface AnswerInput {
   userId: string;
-  privacyMode: PrivacyMode;
+  /** Privacy mode, bring-your-own keys and provider order for this user. */
+  llm: Omit<ChainOptions, 'signal'>;
   question: string;
   /** Oldest first; at most the last 3 exchanges. */
   history: PriorTurn[];
@@ -117,5 +113,17 @@ export interface VerificationOutcome {
   citations: SourcePassage[];
   verification: VerificationDTO;
 }
+
+/** Injected collaborators (real ones are wired in src/deps.ts; tests pass fakes). */
+export interface AnswerDeps {
+  chain: LlmChain;
+  /** null = embeddings unavailable → keyword-only retrieval */
+  embedder: Embedder | null;
+  /** null = reranker disabled/unavailable */
+  reranker: Reranker | null;
+}
+
+/** Implemented by src/rag/answer.ts as `export async function* answerQuestion(...)`. */
+export type AnswerFn = (input: AnswerInput, deps: AnswerDeps) => AsyncGenerator<AnswerEvent>;
 
 export type { SentenceCheck };

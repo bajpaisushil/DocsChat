@@ -1,4 +1,5 @@
-import type { DocumentWarningCode, FileKind } from '@docschat/shared';
+import type { DocumentOverview, DocumentWarningCode, FileKind } from '@docschat/shared';
+import type { ChainOptions, LlmChain } from '../llm/types.js';
 
 /* ================================================================================================
  * Ingestion contracts
@@ -135,3 +136,28 @@ export interface InjectionFinding {
   /** ≤160 chars around the match, for the document's warning. */
   excerpt: string;
 }
+
+/* ------------------------------------------------------------------------------------------------
+ * Function contracts — exact module paths and export names other modules import.
+ *   src/ingest/detect.ts     export function detectFileKind(...)        : DetectFileKindFn
+ *   src/ingest/parse.ts      export async function parseDocument(...)   : ParseDocumentFn
+ *   src/ingest/chunker.ts    export function chunkDocument(...)         : ChunkDocumentFn
+ *                            export function estimateTokens(text: string): number
+ *   src/ingest/injection.ts  export function detectPromptInjection(...) : DetectInjectionFn
+ *   src/ingest/overview.ts   export async function buildOverview(...)   : BuildOverviewFn
+ *                            export function extractiveOverview(...)    : ExtractiveOverviewFn
+ * ---------------------------------------------------------------------------------------------- */
+
+export type DetectFileKindFn = (buf: Buffer, filename: string) => FileKind | null;
+export type ParseDocumentFn = (buf: Buffer, kind: FileKind, opts: ParseOptions) => Promise<ParsedDocument>;
+export type ChunkDocumentFn = (doc: ParsedDocument, opts: ChunkOptions) => ChunkDraft[];
+export type DetectInjectionFn = (text: string) => InjectionFinding[];
+export type BuildOverviewFn = (input: {
+  title: string;
+  chunks: ChunkDraft[];
+  chain: LlmChain;
+  /** The document owner's privacy mode / own keys / provider order. */
+  llm: Omit<ChainOptions, 'signal'>;
+  signal?: AbortSignal;
+}) => Promise<DocumentOverview>;
+export type ExtractiveOverviewFn = (title: string, chunks: ChunkDraft[]) => DocumentOverview;

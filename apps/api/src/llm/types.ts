@@ -38,9 +38,24 @@ export interface LlmRequest {
   signal?: AbortSignal;
 }
 
+/**
+ * A streamed text delta. An event with an EMPTY `text` is a keep-alive: the provider is connected
+ * and working (e.g. the model is thinking) but has no visible text yet. The chain uses keep-alives
+ * only as a sign of life and never forwards them.
+ */
 export interface LlmTextEvent {
   type: 'text';
   text: string;
+}
+
+/**
+ * Optional return value of a provider's `stream()` generator (the value carried by the final
+ * `{ done: true }` step): what the server reported once the stream finished.
+ */
+export interface LlmStreamSummary {
+  /** Model id actually used (may differ from the requested one after a server-side fallback). */
+  model: string;
+  stopReason: string | null;
 }
 
 export interface LlmResult {
@@ -85,9 +100,16 @@ export interface LlmProvider {
   readonly model: string;
   /** true for providers that keep data on this server (ollama). */
   readonly isLocal: boolean;
-  /** Key present / model installed / server reachable. Must be cheap (cache network checks ≥10 s). */
-  isAvailable(): Promise<{ ok: boolean; detail: string | null }>;
-  /** Streams text deltas. Throws LlmError. Must stop promptly when req.signal aborts. */
+  /**
+   * Key present / model installed / server reachable. Must be cheap (cache network checks ≥10 s).
+   * When not ok, `state` may say why: 'not_configured' (e.g. local model not installed) or
+   * 'unavailable' (e.g. server unreachable). Omitted = 'unavailable'.
+   */
+  isAvailable(): Promise<{ ok: boolean; detail: string | null; state?: 'not_configured' | 'unavailable' }>;
+  /**
+   * Streams text deltas. Throws LlmError. Must stop promptly when req.signal aborts.
+   * Implementations may be async generators that RETURN an LlmStreamSummary when the stream ends.
+   */
   stream(req: LlmRequest): AsyncIterable<LlmTextEvent>;
   /** Non-streaming convenience (used for rewriting, titles, overviews). Throws LlmError. */
   generate(req: LlmRequest): Promise<LlmResult>;
