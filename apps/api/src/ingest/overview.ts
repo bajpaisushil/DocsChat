@@ -222,14 +222,22 @@ function truncateText(text: string, maxChars: number): string {
   return `${(space > maxChars * 0.6 ? head.slice(0, space) : head).trimEnd()}…`;
 }
 
-/** One line of plain text: markdown links/images, emphasis markers and HTML tags are removed. */
+/**
+ * One line of plain text: markdown links/images, emphasis markers and HTML tags are removed.
+ * Repeated until nothing changes, because removing one construct can complete another:
+ * "[![a](x)](y)" would leave "![a](y)" after a single pass, and "<`img`>" would leave "<img>".
+ */
 function plainText(value: string): string {
-  return value
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/<\/?[a-z][^<>]{0,200}>/gi, ' ')
-    .replace(/\*\*|__|`/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  let text = value;
+  let before: string;
+  do {
+    before = text;
+    text = text
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/<\/?[a-z][^<>]{0,200}>/gi, ' ')
+      .replace(/\*\*|__|`/g, '');
+  } while (text !== before);
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 function listItem(value: string): string {
@@ -418,8 +426,13 @@ function mainHeadings(title: string, chunks: readonly ChunkDraft[]): string[] {
   return headings;
 }
 
+/**
+ * Numbering in front of a heading's topic. After "Section", "Part", "Schedule" … only something
+ * that looks like a number counts ("3", "12.3", "IV", "A", "B2"): "Schedule changes and swaps" and
+ * "Part time employees" are topics in full.
+ */
 const HEADING_NUMBERING =
-  /^(?:(?:section|article|chapter|part|appendix|annex|schedule|exhibit|clause)\s+[\dA-Za-z]+(?:\.\d+)*\s*[:.)\-–—]?\s+|\(?(?:\d{1,3}(?:\.\d{1,3})*|[ivxlcdm]{1,6}|[a-z])[.):]\s+|\d{1,3}(?:\.\d{1,3})+\s+|\d{1,3}\s+[-–—]\s+)/i;
+  /^(?:(?:section|article|chapter|part|appendix|annex|schedule|exhibit|clause)\s+(?:\d[\dA-Za-z]*|[ivxlcdm]{1,6}|[a-z]\d*)(?:\.\d+)*\s*[:.)\-–—]?\s+|\(?(?:\d{1,3}(?:\.\d{1,3})*|[ivxlcdm]{1,6}|[a-z])[.):]\s+|\d{1,3}(?:\.\d{1,3})+\s+|\d{1,3}\s+[-–—]\s+)/i;
 
 /** "4.2 Notice period:" → "Notice period"; "ARTICLE IV — TERMINATION" → "termination". */
 function headingTopic(heading: string): string {
@@ -496,6 +509,11 @@ export async function buildOverview({
   try {
     const budget = llm.privacyMode === 'local_only' ? LOCAL_BUDGET : CLOUD_BUDGET;
     const request = buildOverviewRequest(title, chunks, budget, signal);
+    if (budget !== LOCAL_BUDGET) {
+      // A smaller version for a provider that prefers one (local model, tight tokens-per-minute tier).
+      const small = buildOverviewRequest(title, chunks, LOCAL_BUDGET, signal);
+      request.compact = { system: small.system, messages: small.messages };
+    }
     const result = await chain.generate(request, { ...llm, ...(signal ? { signal } : {}) });
     const overview = parseModelOverview(result.text);
     if (!overview) {

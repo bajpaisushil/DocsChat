@@ -28,10 +28,14 @@ describe('provider order validation', () => {
 
 describe('provider keys', () => {
   it('knows the cloud providers and their server defaults', () => {
-    expect(CLOUD_PROVIDERS).toEqual(['anthropic', 'openai', 'xai']);
+    expect(CLOUD_PROVIDERS).toEqual(['anthropic', 'openai', 'xai', 'groq']);
     expect(isCloudProvider('ollama')).toBe(false);
+    expect(isCloudProvider('groq')).toBe(true);
     expect(serverDefaultModel('anthropic')).toBe(config.ANTHROPIC_MODEL);
     expect(serverDefaultModel('xai')).toBe(config.XAI_MODEL);
+    // Groq must not borrow xAI's settings (the names are easy to mix up).
+    expect(serverDefaultModel('groq')).toBe(config.GROQ_MODEL);
+    expect(serverDefaultModel('groq')).not.toBe(config.XAI_MODEL);
   });
 
   it('validates key requests (trimmed, ≤ 512 chars; empty model = default)', () => {

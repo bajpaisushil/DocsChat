@@ -14,7 +14,7 @@ This is the source of truth for behaviour. Types live in `packages/shared/src/in
                                                      Ingestion worker (same codebase, separate process;
                                                      on Vercel: drained inline via waitUntil)
  Local models in-process: embeddings (bge-small-en-v1.5, 384-d) + reranker (ms-marco-MiniLM-L-6-v2)
- Generation chain (per-user order + optional own keys): Claude → OpenAI → Grok (xAI) → Ollama local model → extractive passages
+ Generation chain (per-user order + optional own keys): Claude → OpenAI → Grok (xAI) → Groq → Ollama local model → extractive passages
 ```
 
 Deployment modes (`DEPLOYMENT` env):
@@ -196,6 +196,16 @@ blockquotes each ending with its citation. `answerStatus='passages_only'`, `prov
   `XAI_MODEL` (default `grok-4.7`; suggested `grok-4.3`, `grok-4.20-0309-reasoning`). Labels "OpenAI <model>",
   "Grok <model>". No temperature. Map SDK errors (AuthenticationError, RateLimitError, APIConnectionTimeoutError,
   APIConnectionError, InternalServerError) to LlmError kinds like anthropic.
+- **groq** (groq.com; not xAI's Grok): the same Responses adapter with `baseURL = GROQ_BASE_URL`
+  (`https://api.groq.com/openai/v1`), model `GROQ_MODEL` (default `openai/gpt-oss-120b`), label "<model> (Groq)".
+  Its free tier shapes three settings, all on while `GROQ_FREE_TIER=true`:
+  - 8,000 tokens a minute per model, and the requested output budget counts up front: the adapter caps
+    `max_output_tokens` at 2,000 and asks the chain for the compact prompt (`prefersCompactPrompt`).
+  - Allowances are per model: overviews, rewrites and titles run on `GROQ_AUX_MODEL` (default `openai/gpt-oss-20b`).
+  - About 200,000 tokens a day per model: a 429 whose `retry-after` is longer than 60 s (or absent) sends the same
+    request to the next model in `GROQ_FALLBACK_MODELS` (default `openai/gpt-oss-20b,qwen/qwen3.8-27b`). A model in
+    that state is tried last for up to 5 minutes. A shorter `retry-after` is thrown to the chain, which waits (below).
+  These models write citations as `【1】`; markers are normalised to `[1]` before display and verification.
 - Anthropic suggested models (BYOK): `claude-opus-5-5` (default), `claude-sonnet-5-5`, `claude-haiku-5-5`,
   `claude-fable-5-2`. Send `fallbacks:'default'` + the beta for every model except Haiku (no server-side fallback there).
 - **ollama**: native HTTP API (`/api/chat` NDJSON stream, `options.num_ctx` 8192, `keep_alive` '30m',
@@ -203,7 +213,7 @@ blockquotes each ending with its citation. `answerStatus='passages_only'`, `prov
   Active model = `app_settings['local_llm_model']` ?? `OLLAMA_MODEL`. Admin: list tags, pull (NDJSON progress →
   PullEvent), set active.
 - **chain**: order = the user's saved order (`user_ai_settings`) or `LLM_ORDER`
-  (default `anthropic,openai,xai,ollama`), filtered by availability and privacy mode (`local_only` → only isLocal providers).
+  (default `anthropic,openai,xai,groq,ollama`), filtered by availability and privacy mode (`local_only` → only isLocal providers).
   Provider instances are built per request from `ChainOptions.userCredentials`: a user key replaces the server key
   for that provider (and may set the model); with no user key the server key + server model are used; with neither the
   provider is `not_configured`. Breaker keys: `<provider>:server` or `<provider>:user:<sha256(key)[0..8]>`.
@@ -211,6 +221,12 @@ blockquotes each ending with its citation. `answerStatus='passages_only'`, `prov
   provider: 3 consecutive failures → open 60 s; `auth` → open 10 min. `aborted` never falls back.
   Mid-stream failure after text was emitted → `reset` then next provider. `fallbackReason` is human readable
   ("Claude Opus 5.5 was rate-limited, so OpenAI gpt-6.2-sol answered").
+  **Rate limits with a known wait.** When no provider answered and one of them failed with `rate_limit` plus a
+  `retry-after`, the chain waits for the soonest one (plus 0.4 s) and tries it again, as long as the total wait stays
+  within the purpose's patience: answer 60 s, overview 30 s, rewrite and title 0 (those have cheap fallbacks). The UI
+  shows "<provider> is rate limited. Trying again in N seconds". A provider that is still limited after the wait it
+  named gets a floor that doubles up to 10 s. Such rate limits do not count toward the circuit breaker;
+  `insufficient_quota` and limits with no `retry-after` are not waited for.
 
 ## 9. HTTP API (`src/routes`) — JSON unless noted; all `/api/*` except auth/health require a session
 | Method & path | Body → Response | Notes |
@@ -307,7 +323,7 @@ is removed). Poll `/api/documents` every 1.5 s while anything is uploading/queue
 install (options with size, progress bar from the pull SSE, set active), privacy mode switch ("Local-only: never send
 document text to cloud AI"), account (name, sign out, delete account with typed confirmation).
 An "Advanced: use your own API keys" disclosure (collapsed by default — keep the main screen simple) with one row per
-provider (Claude, OpenAI, Grok): masked key input + model combobox (suggested models + free text) + Test / Save /
+provider (Claude, OpenAI, Grok, Groq): masked key input + model combobox (suggested models + free text) + Test / Save /
 Remove, showing "…last4" when saved; plus a simple provider-order editor (up/down buttons).
 
 Design: see CLAUDE.md "UI design language". Light theme first; respect `prefers-reduced-motion`.

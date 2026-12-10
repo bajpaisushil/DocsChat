@@ -31,6 +31,19 @@ describe('isCsrfSafe', () => {
     expect(isCsrfSafe({ ...base, method: 'POST' })).toBe(false);
     expect(isCsrfSafe({ ...base, method: 'POST', hasSessionCookie: false })).toBe(true);
   });
+
+  it('accepts the host the browser addressed, so a forwarded or preview URL needs no configuration', () => {
+    // Behind our web proxy: Host is the API, X-Forwarded-Host is what the browser typed.
+    const forwarded = { ...base, requestHosts: ['studious-space-3000.app.github.dev', 'localhost:4000'] };
+    expect(isCsrfSafe({ ...forwarded, method: 'POST', origin: 'https://studious-space-3000.app.github.dev' })).toBe(true);
+    expect(isCsrfSafe({ ...forwarded, method: 'POST', origin: 'https://STUDIOUS-space-3000.app.github.dev' })).toBe(true);
+    expect(isCsrfSafe({ ...forwarded, method: 'PUT', referer: 'https://studious-space-3000.app.github.dev/settings' })).toBe(true);
+    // Another site is still another site, including look-alike hosts and a different port.
+    expect(isCsrfSafe({ ...forwarded, method: 'POST', origin: 'https://evil.example' })).toBe(false);
+    expect(isCsrfSafe({ ...forwarded, method: 'POST', origin: 'https://studious-space-3000.app.github.dev.evil.example' })).toBe(false);
+    expect(isCsrfSafe({ ...forwarded, method: 'POST', origin: 'https://studious-space-3001.app.github.dev' })).toBe(false);
+    expect(isCsrfSafe({ ...forwarded, method: 'POST', origin: 'null' })).toBe(false);
+  });
 });
 
 describe('file kinds', () => {

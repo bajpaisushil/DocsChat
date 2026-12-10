@@ -5,6 +5,7 @@ export const PROVIDER_LABELS: Record<ProviderId, string> = {
   anthropic: 'Anthropic (Claude)',
   openai: 'OpenAI',
   xai: 'xAI (Grok)',
+  groq: 'Groq',
   ollama: 'Local model (Ollama)',
   extractive: 'Passages only',
 };
@@ -14,6 +15,7 @@ export const SUGGESTED_MODELS: Record<CloudProviderId, string[]> = {
   anthropic: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'],
   openai: ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-luna'],
   xai: ['grok-4.7', 'grok-4.3', 'grok-4.20-0309-reasoning'],
+  groq: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'],
 };
 
 /**
@@ -46,6 +48,9 @@ export function modelLabel(provider: LlmProviderId, model: string): string {
       return `OpenAI ${id}`;
     case 'xai':
       return /^grok-/i.test(id) ? `Grok ${id.slice(5)}` : `Grok ${id}`;
+    case 'groq':
+      // Groq ids carry the model's publisher ("openai/gpt-oss-120b"); the label keeps just the model.
+      return `${id.slice(id.lastIndexOf('/') + 1)} (Groq)`;
     case 'ollama':
       return `${id} (local)`;
   }

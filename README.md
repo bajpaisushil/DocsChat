@@ -11,7 +11,7 @@ ready-made chat-with-docs product.
 - **Stack:** TypeScript everywhere. Next.js 16 + Tailwind CSS 4 (web), Express 5 (API and worker),
   Postgres 17 with pgvector.
 - **Models:** embeddings and reranking run locally inside the API. Answers are written by Claude, with
-  OpenAI, Grok, a local Ollama model and a no-model "passages only" mode as fallbacks.
+  OpenAI, Grok (xAI), Groq, a local Ollama model and a no-model "passages only" mode as fallbacks.
 
 ## Run it
 
@@ -20,7 +20,7 @@ You need Docker. Nothing else.
 ```bash
 git clone https://github.com/bajpaisushil/DocsChat.git
 cd DocsChat
-cp .env.example .env        # optional: add ANTHROPIC_API_KEY / OPENAI_API_KEY / XAI_API_KEY
+cp .env.example .env        # optional: add a key for Claude, OpenAI, xAI or Groq
 docker compose up --build
 ```
 
@@ -29,6 +29,12 @@ Then open **http://localhost:3000** and sign up.
 - The first build downloads the local search models and takes a few minutes. After that, start-up is quick.
 - **No API key? It still works.** Open Settings and install a local model (one click, about 2 GB), or just
   ask: with no model at all you get the matching passages, quoted and cited.
+- **A free Groq key is enough for real answers.** That is what I tested with. The free tier is tight in
+  two ways, and the app handles both. It allows 8,000 tokens a minute, so the app sends Groq a smaller
+  prompt and, when the limit is hit, waits the few seconds Groq asks for instead of giving up (you see
+  "rate limited, trying again in 12 seconds"). It also allows about 200,000 tokens a day per model, which
+  is roughly 40 answers. When one model has used up its day, the app moves on to the next Groq model,
+  which has its own allowance. For more than a demo, use a paid key.
 - To try it on a known file set, run `npm install && npm run fixtures`, then upload the files from
   `apps/api/test/fixtures/` (a policy in two versions, a price list, a two-column report, a scan, a
   spreadsheet and a document with a hidden instruction in it).
@@ -75,7 +81,7 @@ flowchart LR
   A -. embeddings + reranker<br/>run in-process .-> M[Local models]
   W -.-> M
   A --> C{Answer chain}
-  C --> C1[Claude] --> C2[OpenAI] --> C3[Grok] --> C4[Local Ollama model] --> C5[Passages only]
+  C --> C1[Claude] --> C2[OpenAI] --> C3[Grok] --> C4[Groq] --> C5[Local Ollama model] --> C6[Passages only]
 ```
 
 **Uploading.** The browser hashes the file, asks the API whether it's a duplicate or a likely new version,
@@ -95,10 +101,45 @@ The badge under the answer is the result of that check, not the model's opinion 
 
 **Never failing.** Each provider has timeouts and a circuit breaker. If Claude is down, rate-limited or
 slow to start, the next provider takes over, and the UI says who answered and why. If a provider dies
-mid-sentence, the partial text is discarded and the next one starts again. With no provider left, you get
-the most relevant passages, quoted and cited.
+mid-sentence, the partial text is discarded and the next one starts again. If the only thing wrong is a
+rate limit that clears in under a minute, the chain waits for it rather than dropping to a weaker option.
+If a model has used up a longer allowance (Groq's free tier has a daily one), the same provider's next
+model answers instead. With no provider left, you get the most relevant passages, quoted and cited.
 
 More detail: [docs/SPEC.md](docs/SPEC.md) is the build spec, including thresholds and error messages.
+
+## Does it work?
+
+`npm run eval` drives the running app the way a user would: two accounts, ten awkward test documents
+(a policy in two versions with a table that continues across a page break, a price list, a two-column
+report, a scanned page, a Word file, a spreadsheet, a CSV, a document with a hidden instruction, a
+password-protected PDF) and about thirty questions. The last run, with a free Groq key writing the
+answers, is in [docs/EVAL_RESULTS.md](docs/EVAL_RESULTS.md):
+
+| What was checked | Result |
+|---|---|
+| Right facts with a citation, including table cells, the scan and the spreadsheet | 17 of 18 |
+| "Not in your documents" instead of a guess | 5 of 5 |
+| A hidden instruction in a document is flagged and not obeyed | 3 of 3 |
+| After uploading version 2, answers come from version 2 only | 8 of 8 |
+| Every file is parsed, or fails with a reason a person can act on | 10 of 10 |
+| Sending the same message twice (a retry, a double click) gives one answer | 1 of 1 |
+| A second account sees nothing, gets 404s, and is answered nothing | 3 of 3 |
+| Deleting a document wipes the answers that quoted it; deleting an account removes it | 3 of 3 |
+
+The one miss is worth describing. Asked for the total of a quote, the model answered "not in your
+documents". The total was there, in a price table that search had ranked fourth. The sentence naming the
+quote was in a different passage, an unrelated stock table sat between the two, and the model did not
+connect them. It failed in the safe direction (no answer, not a wrong one), but it is a real miss, and it
+shows the limit of answering from fragments: the model does not always see that two passages belong
+together.
+
+A caution if you run it yourself on a free Groq key: one run uses about half of a model's daily allowance.
+
+Besides the evaluation there are more than 700 unit tests, about 80 integration tests that run against
+a real Postgres (row-level security, uploads, ingestion, chat, deletion) and a Playwright journey through
+the UI ([apps/web/e2e](apps/web/e2e/journey.spec.ts)): sign up, upload, ask, open a source, replace the
+file with a newer version, delete it. TypeScript and ESLint pass with zero errors and zero warnings.
 
 ## Decisions and trade-offs
 
@@ -124,7 +165,7 @@ support score helps there but is not proof. "Verified" means "passed these check
 **Claude Opus as the default writer.** For this product, answer quality and following the citation rules
 matter more than speed or cost. The model and the order are configurable per server and per user.
 
-**Bring your own key.** Users can add their own Claude, OpenAI or Grok key and reorder providers. Keys are
+**Bring your own key.** Users can add their own Claude, OpenAI, Grok or Groq key and reorder providers. Keys are
 encrypted with AES-256-GCM and bound to the user and provider, tested before saving, and never sent back
 to the browser. It sits under a collapsed "Advanced" section so the main screen stays simple.
 
@@ -197,12 +238,13 @@ and saving a user's key makes a real test request first.
 apps/api          Express API + ingestion worker
   src/ingest        file detection, parsers (PDF, DOCX, text, CSV, XLSX), chunking, injection flags, summaries
   src/rag           retrieval, prompts, answering, answer checking, passages-only fallback
-  src/llm           providers (Claude, OpenAI, Grok, Ollama) and the fallback chain
+  src/llm           providers (Claude, OpenAI, Grok, Groq, Ollama) and the fallback chain
   src/ml            local embedding model and reranker
   src/db            connection pool with tenant isolation, SQL migrations
   src/routes        HTTP routes      src/jobs   job queue and worker
 apps/web          Next.js UI
+  e2e               Playwright journey through the whole product
 packages/shared   API types shared by both
 scripts/eval      end-to-end evaluation        scripts/fixtures   test document generator
-docs/             SPEC.md, AI_SETUP.md, DEMO_SCRIPT.md
+docs/             SPEC.md, AI_SETUP.md, EVAL_RESULTS.md, DEMO_SCRIPT.md
 ```

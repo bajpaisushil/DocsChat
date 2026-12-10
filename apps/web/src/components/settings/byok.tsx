@@ -35,6 +35,7 @@ const FRIENDLY_NAMES: Record<ProviderKeyDTO["provider"], string> = {
   anthropic: "Claude",
   openai: "OpenAI",
   xai: "Grok",
+  groq: "Groq",
 };
 
 export function AdvancedKeys() {
@@ -49,7 +50,7 @@ export function AdvancedKeys() {
           <span className="min-w-0 flex-1">
             <span className="block text-[15px] font-bold text-ink-900">Advanced: use your own API keys</span>
             <span className="mt-0.5 block text-sm text-ink-500">
-              Optional. Connect your own Claude, OpenAI or Grok account and choose the order they&apos;re tried in.
+              Optional. Connect your own Claude, OpenAI, Grok or Groq account and choose the order they&apos;re tried in.
             </span>
           </span>
           <ChevronDown

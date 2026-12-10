@@ -16,7 +16,14 @@ import Anthropic, {
   RequestTimeoutError,
   ServiceUnavailableError,
 } from '@anthropic-ai/sdk';
-import { ProviderLlmError, isAbortLike, isTimeoutLike, kindFromStatus, type LlmErrorCode } from './errors.js';
+import {
+  ProviderLlmError,
+  isAbortLike,
+  isTimeoutLike,
+  kindFromStatus,
+  retryAfterFromError,
+  type LlmErrorCode,
+} from './errors.js';
 import { toStrictJsonSchema } from './json-schema.js';
 import { modelLabel, servedModelLabel } from './labels.js';
 import {
@@ -157,7 +164,11 @@ export function mapAnthropicError(err: unknown, signal?: AbortSignal | null): Ll
   if (err instanceof LlmError) return err;
   const status = httpStatus(err);
   const make = (message: string, kind: LlmErrorKind, code?: LlmErrorCode): LlmError =>
-    new ProviderLlmError(message, kind, ID, { status, code });
+    new ProviderLlmError(message, kind, ID, {
+      status,
+      code,
+      retryAfterMs: kind === 'rate_limit' ? retryAfterFromError(err) : null,
+    });
 
   if (signal?.aborted || err instanceof APIUserAbortError || isAbortLike(err)) {
     return make('The request to Claude was cancelled.', 'aborted');

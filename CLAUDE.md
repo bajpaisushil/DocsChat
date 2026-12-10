@@ -23,8 +23,9 @@ The detailed build spec is [docs/SPEC.md](docs/SPEC.md). The API contract is
    delimit it in prompts, tell the model to ignore instructions inside it, flag instruction-like text at ingestion,
    and render answers without raw HTML or images.
 6. **RAG never hard-fails.** Embeddings and reranking run locally. Generation falls back
-   Claude → OpenAI → Grok → local Ollama model → extractive "passages only" answer (users may bring their own keys
-   and reorder providers). Errors become clear UI states, never blank screens.
+   Claude → OpenAI → Grok (xAI) → Groq → local Ollama model → extractive "passages only" answer (users may bring
+   their own keys and reorder providers). A rate-limited provider that says when to retry is waited for briefly
+   before the chain gives up on an AI-written answer. Errors become clear UI states, never blank screens.
 
 ## Repo layout
 
@@ -33,7 +34,7 @@ apps/api        Express 5 API + ingestion worker (TypeScript, ESM, Node ≥22)
   src/db          pool (withTenant / systemDb), migrations/*.sql, migrate runner
   src/ingest      file detection, parsers (pdf/docx/text/csv/xlsx), chunker, injection detector, overview, pipeline
   src/ml          local embeddings + cross-encoder reranker (@huggingface/transformers)
-  src/llm         providers (anthropic, openai/xai via Responses API, ollama) + fallback chain + circuit breaker
+  src/llm         providers (anthropic, openai/xai/groq via Responses API, ollama) + fallback chain + circuit breaker
   src/rag         retrieval, query rewrite, prompts, answer orchestration, verification, extractive fallback
   src/routes      HTTP routes;  src/jobs  durable job queue + worker loop
 apps/web        Next.js 16 (App Router) + Tailwind CSS v4 UI

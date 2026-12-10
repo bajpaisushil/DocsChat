@@ -6,6 +6,7 @@ import {
   type LlmProviderId,
   type LlmRequest,
 } from '../llm/types.js';
+import { normalizeMarkerBrackets, normalizeMarkers } from './citations.js';
 import { extractiveAnswer } from './extractive.js';
 import {
   buildAnswerMessages,
@@ -146,10 +147,15 @@ function readingDetail(sources: SourcePassage[]): string {
   return `Reading ${passages} ${passages === 1 ? 'passage' : 'passages'} from ${documents} ${documents === 1 ? 'document' : 'documents'}`;
 }
 
+function waitingDetail(label: string, waitMs: number): string {
+  const seconds = Math.max(1, Math.ceil(waitMs / 1000));
+  return `${label} is rate limited. Trying again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}`;
+}
+
 /** Provider error text is shown to the user: keep it short and never echo anything key-like. */
 function safeReason(reason: string): string {
   const line = (reason.split('\n')[0] ?? '')
-    .replace(/\b(?:sk|xai|key)-[A-Za-z0-9_-]{6,}/gi, '[key]')
+    .replace(/\b(?:(?:sk|xai|key)-|gsk_)[A-Za-z0-9_-]{6,}/gi, '[key]')
     .replace(/\s+/g, ' ')
     .trim();
   if (!line) return 'unavailable';
@@ -254,6 +260,10 @@ async function* runAnswer(
     purpose: 'answer',
     signal,
   };
+  // The same prompt with fewer, shorter passages (a prefix of the same numbered sources), for a
+  // provider further down the chain that prefers a small prompt: a local model, or an API tier
+  // with a tight tokens-per-minute allowance.
+  if (!compact) request.compact = buildAnswerMessages(question, sources, history, { compact: true });
   const filter = new SentinelFilter();
   let shownSinceReset = false;
   let current: { id: LlmProviderId; label: string } | null = null;
@@ -268,7 +278,7 @@ async function* runAnswer(
           yield { type: 'provider', provider: event.providerId, model: event.label };
           break;
         case 'text': {
-          const visible = filter.push(event.text);
+          const visible = filter.push(normalizeMarkerBrackets(event.text));
           if (visible) {
             shownSinceReset = true;
             yield { type: 'delta', text: visible };
@@ -283,6 +293,9 @@ async function* runAnswer(
           break;
         case 'fallback':
           yield { type: 'fallback', from: event.from, to: event.to, reason: event.reason };
+          break;
+        case 'waiting':
+          yield { type: 'status', stage: 'generating', detail: waitingDetail(event.label, event.waitMs) };
           break;
         case 'done':
           done = event;
@@ -301,7 +314,7 @@ async function* runAnswer(
 
   let text = '';
   if (!failure) {
-    text = done && done.text.trim() ? done.text : filter.text;
+    text = normalizeMarkers(done && done.text.trim() ? done.text : filter.text);
     if (!text.trim()) {
       failure = { from: current?.label ?? null, reason: `The AI model returned an empty answer, ${PASSAGES_SUFFIX}` };
     } else {

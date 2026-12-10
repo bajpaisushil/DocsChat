@@ -1,9 +1,9 @@
 # How I used AI on this project
 
-I built DocsChat with Claude Code (mostly Claude Opus 5.5) inside a GitHub Codespace. Claude wrote almost
-all of the code and the first drafts of the docs. My part was deciding what to build, answering its
-questions, pushing on the things I cared about, and checking what came back. This page shows the setup,
-the prompts I gave it, and where it got things wrong.
+I built DocsChat with Claude Code inside a GitHub Codespace (Claude Opus 5.5 for most of it, Claude
+Fable 5.2 for the last stretch). Claude wrote almost all of the code and the first drafts of the docs. My
+part was deciding what to build, answering its questions, pushing on the things I cared about, and
+checking what came back. This page shows the setup, the prompts I gave it, and where it got things wrong.
 
 ## The setup
 
@@ -94,7 +94,15 @@ the last four characters are ever shown again.
 > Do it fast? Use multiple agents?
 
 **What it led to:** commits pushed at each milestone, and a change in how the agents were scheduled (see
-the second mistake below).
+"Agents waiting in a queue" below).
+
+### 7. Test it for real
+
+> I added the Groq API key in .env, so you can test on that as well, properly.
+
+**What it led to:** the first run of the whole app against a real model, and the most useful hours of the
+project. Unit tests with fake providers had all passed. The real provider behaved differently in several
+ways, described below.
 
 ## Where the AI was wrong
 
@@ -119,6 +127,71 @@ How it was caught and what changed:
   Settings instead of surfacing in the middle of an answer.
 - A stray `gpt-5-mini` was still sitting in an example in the spec. A later search for old model names
   found it.
+
+### "Wait and retry" that could never succeed
+
+My Groq key is on the free tier: 8,000 tokens a minute. Claude's first fix for rate limits was sensible on
+paper: when the provider says "retry in N seconds", wait and try again instead of falling back to quoting
+passages. It wrote the code and the tests, and they passed. Then it ran the evaluation with my key, and
+every answer still came back as "passages only".
+
+Three things were wrong, and only the real API could show them:
+
+- Groq counts the *requested* output budget against the allowance. The app asked for up to 8,000 output
+  tokens, so a request could never fit in an 8,000-token minute, however long it waited. Groq kept
+  answering "retry in 1 second".
+- After three rate-limit errors the circuit breaker paused the provider for a minute, in the middle of the
+  wait that was supposed to fix things.
+- The model writes citations as `【1】`, not `[1]`, whatever the prompt says. The answer checker saw no
+  citations at all.
+
+The fixes: a smaller output budget and a smaller prompt on the free tier, summaries moved to a second
+model with its own allowance, rate limits no longer counted as failures, and citation brackets normalised
+before checking. The next run answered 29 of 29 questions with the model.
+
+There was a fourth mistake inside this one. Claude restarted the API to test the fix, but the old process
+was still holding the port, so for a few minutes it was testing new code against the old server. An
+"address already in use" line in the log gave it away.
+
+### The test run that used up the model
+
+With the evaluation passing, Claude ran the browser test. Its first question came back as "passages
+only". Nothing in the code had changed.
+
+The cause was the evaluation itself. Groq's free tier also has a daily allowance of 200,000 tokens per
+model, and four evaluation runs had spent it. Groq's reply was now "try again in 21 minutes". The app was
+built to wait a few seconds for a rate limit, not 21 minutes, so it gave up on the model and quoted
+passages. That is the designed last resort, but it is not what someone with a working key should get.
+
+It took a few minutes to see, for a plain reason: the log line for the failure did not say how long Groq
+had asked to wait. Claude first suspected a side experiment of its own that was using the same key at the
+same time. One direct request to Groq, printing the error text, settled it.
+
+The fix: when a Groq model is out for longer than a short wait, the same question goes to the next Groq
+model, which has its own daily allowance, and the app remembers for a few minutes which model is used up.
+The log now records the wait. Without this I would have found out while recording the demo.
+
+### A test that crashed, and the bug behind it
+
+The first run of the browser test hung for three and a half minutes and then the tab crashed. The crash
+was the small test machine running out of memory. Claude looked at the recorded frames anyway, and they
+showed something else: the source panel was still open after the test had pressed Escape.
+
+A quick click on a citation opened the source panel, and a moment later the citation's hover preview
+opened as well, because its timer was already running. The first Escape closed the preview, the second
+closed the panel. Anyone who clicks quickly would hit it. The fix is a few lines in the citation chip, and
+the test now checks that one Escape is enough.
+
+### A failing test that was the test's fault
+
+After the fix, the evaluation reported the worst possible failure: after uploading version 2 of a policy,
+an answer still mentioned the old $75 limit. That is the one thing the versioning feature must never do.
+
+Before changing anything, Claude looked in the database. Version 1 had zero passages left and version 2
+was current, so the product had done its job. The $75 came from somewhere else: the evaluation script
+uploaded every file in the fixtures folder, including the folder's own README, which lists the old and new
+figures side by side. The answer had quoted it, correctly, with a citation. The script now skips that file.
+If Claude had "fixed" the product instead, it would have been chasing a bug that did not exist.
 
 ### Smaller ones
 

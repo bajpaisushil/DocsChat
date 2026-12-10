@@ -375,6 +375,7 @@ export function fakeDeps(overrides: Partial<AppDeps> = {}): AppDeps {
       anthropic: ['claude-opus-5-5', 'claude-sonnet-5-5'],
       openai: ['gpt-6.2-sol'],
       xai: ['grok-4.7'],
+      groq: ['openai/gpt-oss-120b'],
     },
     kickJobs: () => undefined,
     ...overrides,

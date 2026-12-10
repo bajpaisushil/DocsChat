@@ -16,17 +16,48 @@ export type LlmErrorCode =
 export class ProviderLlmError extends LlmError {
   readonly status: number | null;
   readonly code: LlmErrorCode | null;
+  /** How long the provider asked us to wait before trying again (its `retry-after` header), if it said. */
+  readonly retryAfterMs: number | null;
 
   constructor(
     message: string,
     kind: LlmErrorKind,
     providerId: LlmProviderId,
-    detail: { status?: number | null; code?: LlmErrorCode | null } = {},
+    detail: { status?: number | null; code?: LlmErrorCode | null; retryAfterMs?: number | null } = {},
   ) {
     super(message, kind, providerId);
     this.status = detail.status ?? null;
     this.code = detail.code ?? null;
+    this.retryAfterMs = detail.retryAfterMs ?? null;
   }
+}
+
+const MAX_RETRY_AFTER_MS = 24 * 60 * 60_000;
+
+/**
+ * A `retry-after` header value in milliseconds. Accepts seconds ("12", "7.5") or an HTTP date.
+ * Returns null when the header is absent or unreadable.
+ */
+export function parseRetryAfter(value: string | null | undefined, now: number = Date.now()): number | null {
+  const raw = value?.trim();
+  if (!raw) return null;
+  let ms: number;
+  if (/^\d+(?:\.\d+)?$/.test(raw)) ms = Number(raw) * 1000;
+  else {
+    const at = Date.parse(raw);
+    if (Number.isNaN(at)) return null;
+    ms = at - now;
+  }
+  if (!Number.isFinite(ms)) return null;
+  return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, Math.round(ms)));
+}
+
+/** Reads `retry-after` from an SDK error's response headers (both SDKs expose a `Headers` object). */
+export function retryAfterFromError(err: unknown): number | null {
+  if (typeof err !== 'object' || err === null) return null;
+  const headers: unknown = (err as { headers?: unknown }).headers;
+  if (!(headers instanceof Headers)) return null;
+  return parseRetryAfter(headers.get('retry-after'));
 }
 
 /** HTTP status → failure kind, for errors the SDK classes did not classify. */

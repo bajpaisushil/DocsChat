@@ -3,7 +3,7 @@ import type { CloudProviderId, LlmProviderId, PrivacyMode, ProviderStatusDTO } f
 /* ================================================================================================
  * Generation-provider contracts
  *
- * Providers: anthropic (Claude, primary) → openai → xai (Grok) → ollama (local, offline).
+ * Providers: anthropic (Claude, primary) → openai → xai (Grok) → groq → ollama (local, offline).
  * Each user may bring their own key per cloud provider (and pick its model) and reorder providers.
  * The chain tries them in order, skipping ones that are not configured, disabled by the user's
  * privacy mode, or cooling down after repeated failures (circuit breaker). If a provider fails
@@ -35,6 +35,12 @@ export interface LlmRequest {
   purpose: LlmPurpose;
   /** Ask for JSON matching this JSON Schema (generate() only). Providers use native structured output when available. */
   jsonSchema?: { name: string; schema: Record<string, unknown> };
+  /**
+   * A smaller version of the same prompt (fewer, shorter passages). The chain sends it instead of
+   * `system`/`messages` to providers that prefer a compact prompt: small local models and API
+   * tiers with a tight tokens-per-minute allowance.
+   */
+  compact?: { system: string; messages: LlmMessage[] };
   signal?: AbortSignal;
 }
 
@@ -100,6 +106,8 @@ export interface LlmProvider {
   readonly model: string;
   /** true for providers that keep data on this server (ollama). */
   readonly isLocal: boolean;
+  /** true when the provider should get `LlmRequest.compact` (when the caller supplied one). */
+  readonly prefersCompactPrompt?: boolean;
   /**
    * Key present / model installed / server reachable. Must be cheap (cache network checks ≥10 s).
    * When not ok, `state` may say why: 'not_configured' (e.g. local model not installed) or
@@ -133,6 +141,8 @@ export type ChainStreamEvent =
   /** Throw away text streamed so far — the provider failed mid-answer and the next one restarts. */
   | { type: 'reset'; reason: string }
   | { type: 'fallback'; from: string; to: string; reason: string }
+  /** Every provider failed, but this one only asked us to slow down: the chain waits, then retries it. */
+  | { type: 'waiting'; providerId: LlmProviderId; label: string; waitMs: number }
   | {
       type: 'done';
       providerId: LlmProviderId;

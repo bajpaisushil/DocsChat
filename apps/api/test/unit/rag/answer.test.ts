@@ -159,6 +159,61 @@ describe('answerQuestion: happy path', () => {
   });
 });
 
+describe('answerQuestion: models with their own habits', () => {
+  it('turns 【1】-style citations into [1] in the stream and the stored answer, and still verifies them', async () => {
+    const written = 'The tenant must give 60 days written notice【1】. Rent is $1,200 per month【2†L1-L3】.';
+    const chain = new FakeChain({
+      stream: answerSteps(written, { providerId: 'groq', label: 'gpt-oss-120b (Groq)', model: 'openai/gpt-oss-120b', chunkSize: 5 }),
+    });
+    const { answer, deps } = setup(retrieval([NOTICE, RENT]), chain);
+    const events = await collect(answer(input(), deps));
+
+    expect(streamedText(events)).not.toMatch(/[【】]/);
+    const result = resultOf(events);
+    expect(result.content).toBe('The tenant must give 60 days written notice[1]. Rent is $1,200 per month[2].');
+    expect(result.answerStatus).toBe('verified');
+    expect(result.citations.map((c) => c.marker)).toEqual([1, 2]);
+  });
+
+  it('shows a waiting status while a rate-limited provider is retried', async () => {
+    const steps = answerSteps(ANSWER, { providerId: 'groq', label: 'gpt-oss-120b (Groq)', model: 'openai/gpt-oss-120b' });
+    const chain = new FakeChain({
+      stream: [
+        { type: 'provider', providerId: 'groq', label: 'gpt-oss-120b (Groq)', model: 'openai/gpt-oss-120b' },
+        { type: 'waiting', providerId: 'groq', label: 'gpt-oss-120b (Groq)', waitMs: 11_400 },
+        ...steps,
+      ],
+    });
+    const { answer, deps } = setup(retrieval([NOTICE, RENT]), chain);
+    const events = await collect(answer(input(), deps));
+
+    expect(events).toContainEqual({
+      type: 'status',
+      stage: 'generating',
+      detail: 'gpt-oss-120b (Groq) is rate limited. Trying again in 12 seconds',
+    });
+    expect(resultOf(events)).toMatchObject({ answerStatus: 'verified', provider: 'groq', fallbackReason: null });
+  });
+
+  it('offers a smaller prompt for providers that prefer one, built from the same numbered sources', async () => {
+    const six = Array.from({ length: 6 }, (_, i) => chunk(`The tenant must give 60 days notice, clause ${i + 10}.`));
+    const chain = new FakeChain({ stream: answerSteps('The tenant must give 60 days notice [1].') });
+    const { answer, deps } = setup(retrieval(six), chain);
+    await collect(answer(input(), deps));
+
+    const req = chain.streamCalls[0]?.req;
+    expect(req?.messages[0]?.content).toContain('<source id="6"');
+    expect(req?.compact?.system).toBe(ANSWER_SYSTEM_PROMPT);
+    expect(req?.compact?.messages[0]?.content).toContain('<source id="4"');
+    expect(req?.compact?.messages[0]?.content).not.toContain('<source id="5"');
+    // Already compact (local-only): no second variant.
+    const local = new FakeChain({ stream: answerSteps('The tenant must give 60 days notice [1].') });
+    const second = setup(retrieval(six), local);
+    await collect(second.answer(input({ llm: { privacyMode: 'local_only' } }), second.deps));
+    expect(local.streamCalls[0]?.req.compact).toBeUndefined();
+  });
+});
+
 describe('answerQuestion: not found', () => {
   it('turns the NOT_FOUND sentinel into a not_found answer; the sentinel never streams', async () => {
     for (const reply of [

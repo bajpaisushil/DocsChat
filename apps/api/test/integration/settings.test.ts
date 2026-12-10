@@ -45,6 +45,7 @@ describe('BYOK settings', () => {
       ['anthropic', 'Anthropic (Claude)', false, null],
       ['openai', 'OpenAI', false, null],
       ['xai', 'xAI (Grok)', false, null],
+      ['groq', 'Groq', false, null],
     ]);
     expect(body.providers[0]).toMatchObject({
       defaultModel: config.ANTHROPIC_MODEL,
@@ -215,5 +216,24 @@ describe('local model admin', () => {
     } finally {
       config.ALLOW_MODEL_INSTALL = true;
     }
+  });
+});
+
+describe('Groq keys', () => {
+  it('stores a Groq key (migration 002 widened the provider check) and keeps it apart from xAI', async () => {
+    const groqKey = 'sk-good-groq-0000wxyz'; // the fake chain accepts keys that start with sk-good
+    const res = await alice.agent.put('/api/settings/ai/providers/groq').send({ apiKey: groqKey }).expect(200);
+    expect(res.body as ProviderKeyDTO).toMatchObject({
+      provider: 'groq',
+      label: 'Groq',
+      hasUserKey: true,
+      last4: '…wxyz',
+      defaultModel: config.GROQ_MODEL,
+    });
+    expect(res.text).not.toContain(groqKey);
+
+    const settings = (await alice.agent.get('/api/settings/ai').expect(200)).body as AiSettingsDTO;
+    expect(settings.providers.find((p) => p.provider === 'xai')).toMatchObject({ hasUserKey: false });
+    await alice.agent.delete('/api/settings/ai/providers/groq').expect(204);
   });
 });

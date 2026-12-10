@@ -355,6 +355,7 @@ export function createOllamaProvider(opts: OllamaProviderOptions): LlmProvider {
       return current;
     },
     isLocal: true,
+    prefersCompactPrompt: true,
     async isAvailable() {
       const model = await resolveModel();
       const installed = await fetchOllamaTags(base, { fetch: doFetch });

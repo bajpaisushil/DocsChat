@@ -147,6 +147,14 @@ function percentile(values: number[], p: number): number | null {
 
 const seconds = (ms: number | null): string => (ms === null ? '-' : `${(ms / 1000).toFixed(1)} s`);
 
+
+/**
+ * Left out of the first upload: policy-v2.pdf arrives later as the new version, and README.md
+ * describes the fixtures themselves (it lists the v1 and the v2 figures side by side, so as a
+ * document it would rightly make "what is the per diem?" answer with both).
+ */
+const NOT_UPLOADED_AT_START = new Set(['policy-v2.pdf', 'README.md']);
+
 async function main(): Promise<void> {
   console.log(`DocsChat evaluation against ${BASE_URL}\n`);
   const alice = new DocsChatClient(BASE_URL, ORIGIN);
@@ -164,7 +172,7 @@ async function main(): Promise<void> {
   // ---- Ingestion ------------------------------------------------------------------------------
   console.log('Uploading fixtures…');
   const files = (await readdir(FIXTURES))
-    .filter((f) => DOCUMENT_EXTENSIONS.has(extname(f).toLowerCase()) && f !== 'policy-v2.pdf')
+    .filter((f) => DOCUMENT_EXTENSIONS.has(extname(f).toLowerCase()) && !NOT_UPLOADED_AT_START.has(f))
     .sort();
   const uploaded = new Map<string, DocumentDTO>();
   const uploadStarted = performance.now();

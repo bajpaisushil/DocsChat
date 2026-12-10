@@ -7,6 +7,20 @@ const SOURCE_WORD = String.raw`(?:(?:sources?|src|ref)\.?\s*)?`;
 const SEPARATOR = String.raw`\s*(?:,|;|-|–|and|&)\s*`;
 const MARKER_GROUP_SOURCE = String.raw`\[\s*${SOURCE_WORD}\d{1,2}(?:${SEPARATOR}${SOURCE_WORD}\d{1,2})*\s*\]`;
 
+/**
+ * Some open models (the gpt-oss family) write citations in the bracket style they were trained on,
+ * `【1】` or `【1†L4-L9】`, whatever the prompt says. Turn those into plain `[1]` so they are parsed,
+ * verified and rendered like any other marker. Safe on stream deltas: it maps single characters.
+ */
+export function normalizeMarkerBrackets(text: string): string {
+  return text.includes('【') || text.includes('】') ? text.replace(/【/g, '[').replace(/】/g, ']') : text;
+}
+
+/** Final-text clean-up for the same habit: drops the `†…` position suffix inside a marker. */
+export function normalizeMarkers(text: string): string {
+  return normalizeMarkerBrackets(text).replace(/\[\s*(\d{1,2})\s*†[^\]\n]{0,40}\]/g, '[$1]');
+}
+
 /** A fresh global regex for marker groups (global regexes are stateful; never share one). */
 export function markerGroupRegex(): RegExp {
   return new RegExp(MARKER_GROUP_SOURCE, 'gi');

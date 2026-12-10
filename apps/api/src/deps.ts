@@ -49,6 +49,7 @@ export function createDeps(): AppDeps {
       anthropic: [...SUGGESTED_MODELS.anthropic],
       openai: [...SUGGESTED_MODELS.openai],
       xai: [...SUGGESTED_MODELS.xai],
+      groq: [...SUGGESTED_MODELS.groq],
     },
   };
   const runner = createJobRunner(base);

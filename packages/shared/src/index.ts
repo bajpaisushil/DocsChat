@@ -232,13 +232,13 @@ export type MessageStatus =
   | 'redacted'; // a document it relied on was deleted; content and citations were purged
 
 /** Every way an answer can be produced. 'extractive' = no LLM, relevant passages only. */
-export type ProviderId = 'anthropic' | 'openai' | 'xai' | 'ollama' | 'extractive';
+export type ProviderId = 'anthropic' | 'openai' | 'xai' | 'groq' | 'ollama' | 'extractive';
 
 /** Providers that call a cloud API and accept a bring-your-own key. */
-export type CloudProviderId = 'anthropic' | 'openai' | 'xai';
+export type CloudProviderId = 'anthropic' | 'openai' | 'xai' | 'groq';
 
 /** Providers that generate text (everything except the extractive fallback). */
-export type LlmProviderId = 'anthropic' | 'openai' | 'xai' | 'ollama';
+export type LlmProviderId = 'anthropic' | 'openai' | 'xai' | 'groq' | 'ollama';
 
 export interface CitationDTO {
   /** The [n] marker used in the answer text. */

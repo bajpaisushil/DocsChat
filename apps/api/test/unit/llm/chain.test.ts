@@ -686,6 +686,7 @@ describe('status()', () => {
       { id: 'anthropic', label: 'Claude Opus 5.5', model: 'claude-opus-5-5', state: 'ready', detail: null, role: 'primary', keySource: 'server' },
       { id: 'openai', label: 'OpenAI gpt-6.2-sol', model: 'gpt-6.2-sol', state: 'not_configured', detail: 'No API key configured.', role: 'backup', keySource: null },
       { id: 'xai', label: 'Grok 4.7', model: 'grok-4.7', state: 'not_configured', detail: 'No API key configured.', role: 'backup', keySource: null },
+      { id: 'groq', label: 'gpt-oss-120b (Groq)', model: 'openai/gpt-oss-120b', state: 'not_configured', detail: 'No API key configured.', role: 'backup', keySource: null },
       { id: 'ollama', label: 'qwen2.5:3b (local)', model: 'qwen2.5:3b', state: 'not_configured', detail: 'qwen2.5:3b is not installed yet.', role: 'local', keySource: null },
       expect.objectContaining({ id: 'extractive', label: 'Passages only', model: 'Passages only', state: 'ready', role: 'last_resort', keySource: null }),
     ]);
@@ -716,6 +717,7 @@ describe('status()', () => {
       ['anthropic', 'disabled_by_privacy', 'backup'],
       ['openai', 'disabled_by_privacy', 'backup'],
       ['xai', 'disabled_by_privacy', 'backup'],
+      ['groq', 'disabled_by_privacy', 'backup'],
       ['ollama', 'ready', 'local'],
       ['extractive', 'ready', 'last_resort'],
     ]);

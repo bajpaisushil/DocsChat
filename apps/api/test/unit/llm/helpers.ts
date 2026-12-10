@@ -1,3 +1,4 @@
+import { ProviderLlmError } from '../../../src/llm/errors.js';
 import { modelLabel } from '../../../src/llm/labels.js';
 import {
   LlmError,
@@ -14,7 +15,7 @@ import {
 /** What a fake provider does on one call. The last behaviour repeats for later calls. */
 export type Behaviour =
   | { kind: 'ok'; chunks: string[]; summary?: LlmStreamSummary; delayMs?: number; keepAlives?: number }
-  | { kind: 'fail'; error: LlmErrorKind; afterChunks?: string[] }
+  | { kind: 'fail'; error: LlmErrorKind; afterChunks?: string[]; retryAfterMs?: number }
   /** Never finishes (until the request is aborted). */
   | { kind: 'hang'; afterChunks?: string[]; keepAlives?: number };
 
@@ -32,11 +33,17 @@ const DEFAULT_MODELS: Record<LlmProviderId, string> = {
   anthropic: 'claude-opus-5-5',
   openai: 'gpt-6.2-sol',
   xai: 'grok-4.7',
+  groq: 'openai/gpt-oss-120b',
   ollama: 'qwen2.5:3b',
 };
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function fakeFailure(behaviour: Extract<Behaviour, { kind: 'fail' }>, id: LlmProviderId): LlmError {
+  if (behaviour.retryAfterMs === undefined) return new LlmError(`fake ${behaviour.error}`, behaviour.error, id);
+  return new ProviderLlmError(`fake ${behaviour.error}`, behaviour.error, id, { status: 429, retryAfterMs: behaviour.retryAfterMs });
 }
 
 /** Resolves never; rejects with an "aborted" LlmError when the signal fires. */
@@ -54,7 +61,7 @@ function untilAborted(signal: AbortSignal | undefined, id: LlmProviderId, onAbor
 export function fakeProvider(
   id: LlmProviderId,
   behaviours: Behaviour[] = [{ kind: 'ok', chunks: ['Hello ', 'world'] }],
-  overrides: { model?: string; isLocal?: boolean } = {},
+  overrides: { model?: string; isLocal?: boolean; prefersCompactPrompt?: boolean } = {},
 ): FakeProvider {
   const model = overrides.model ?? DEFAULT_MODELS[id];
   const next = (provider: FakeProvider): Behaviour => {
@@ -70,6 +77,7 @@ export function fakeProvider(
     label: modelLabel(id, model),
     model,
     isLocal: overrides.isLocal ?? id === 'ollama',
+    prefersCompactPrompt: overrides.prefersCompactPrompt ?? false,
     calls: 0,
     requests: [],
     aborts: 0,
@@ -87,7 +95,7 @@ export function fakeProvider(
         return behaviour.summary;
       }
       for (const chunk of behaviour.afterChunks ?? []) yield { type: 'text', text: chunk };
-      if (behaviour.kind === 'fail') throw new LlmError(`fake ${behaviour.error}`, behaviour.error, id);
+      if (behaviour.kind === 'fail') throw fakeFailure(behaviour, id);
       return untilAborted(req.signal, id, () => {
         provider.aborts += 1;
       });
@@ -95,7 +103,7 @@ export function fakeProvider(
     async generate(req: LlmRequest): Promise<LlmResult> {
       const behaviour = next(provider);
       provider.requests.push(req);
-      if (behaviour.kind === 'fail') throw new LlmError(`fake ${behaviour.error}`, behaviour.error, id);
+      if (behaviour.kind === 'fail') throw fakeFailure(behaviour, id);
       if (behaviour.kind === 'hang') {
         return untilAborted(req.signal, id, () => {
           provider.aborts += 1;

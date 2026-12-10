@@ -760,6 +760,12 @@ export function chunkDocument(doc: ParsedDocument, opts: ChunkOptions): ChunkDra
       case 'table': {
         const chunks = tableChunks(block, trail, limits);
         if (chunks.length === 0) break;
+        // A table chunk shows its first three heading levels and, without a caption, the last heading
+        // as its name. Deeper headings that no chunk shows yet go in front of it as lead-in lines.
+        const named = cleanInline(block.caption ?? '') ? null : stack.at(-1);
+        for (const heading of stack.slice(MAX_PATH_LEVELS)) {
+          if (!heading.used && heading !== named) leads.push({ text: inlineHeading(heading.text), page: heading.page });
+        }
         markUsed();
         flushLeads();
         prose.flush(false);

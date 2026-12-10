@@ -9,6 +9,9 @@ About five minutes. Each step shows one thing the early users asked for. The tes
 - Keep two browser windows ready: a normal one and a private one (for the second account).
 - Have the fixtures folder open in a file manager so you can drag files in.
 - If you want to show the local model, install it from Settings beforehand (the download takes a few minutes).
+- Put at least one API key in `.env` before starting, so answers are written by a model. With a free Groq
+  key, leave a few seconds between questions: the free tier allows 8,000 tokens a minute, and when it is
+  used up the app shows "rate limited, trying again in N seconds" and then answers.
 
 ## 1. Sign up and upload (40 s)
 
@@ -79,10 +82,11 @@ too, because they contained its text. And of course it can't answer from it any 
 internet connection) and ask a question. Point at "Answered by". Then open "Advanced" and show the
 bring-your-own-key section.
 
-**Say:** "Answers normally come from Claude. If Claude is down or slow, it falls back to OpenAI, then Grok,
-then a local model running on this machine that I installed from this screen. If nothing at all is
-available, I still get the matching passages, quoted and cited. Every answer says which model wrote it.
-Users can also bring their own API keys, which are stored encrypted."
+**Say:** "This list is the order the app tries. Claude first when there is a key for it, then OpenAI, Grok
+and Groq, then a local model running on this machine that I installed from this screen. Today my answers
+come from Groq, because that is the key I added. If a provider is down or slow, the next one takes over.
+If nothing at all is available, I still get the matching passages, quoted and cited. Every answer says
+which model wrote it. Users can also bring their own API keys, which are stored encrypted."
 
 ## 9. Close (20 s)
 

@@ -17,6 +17,7 @@ import {
   type LlmErrorKind,
   type LlmProvider,
   type LlmProviderId,
+  type LlmPurpose,
   type LlmRequest,
   type LlmResult,
   type LlmStreamSummary,
@@ -74,9 +75,34 @@ export interface LlmChainDeps {
   /** Clock for the circuit breaker (injected in tests). */
   now?: () => number;
   timeouts?: Partial<ChainTimeouts>;
+  /** How long to wait out a provider's rate limit, per purpose (see RATE_LIMIT_PATIENCE_MS). */
+  rateLimitPatienceMs?: Partial<Record<LlmPurpose, number>>;
+  /** Abortable sleep (injected in tests). */
+  sleep?: (ms: number, signal: AbortSignal | undefined) => Promise<void>;
 }
 
-const ALL_PROVIDER_IDS: readonly LlmProviderId[] = ['anthropic', 'openai', 'xai', 'ollama'];
+/**
+ * When every provider has failed but one of them only said "slow down, retry in N seconds", the
+ * chain waits up to this long (in total) and tries that provider again before giving up. A short
+ * wait beats falling back to passages only; a rewrite or title is not worth waiting for. One
+ * minute for answers, because per-minute allowances refill completely in that time.
+ */
+export const RATE_LIMIT_PATIENCE_MS: Readonly<Record<LlmPurpose, number>> = {
+  answer: 60_000,
+  overview: 30_000,
+  rewrite: 0,
+  title: 0,
+};
+/** Added to the provider's retry-after so the retry does not arrive a moment too early. */
+const RATE_LIMIT_PADDING_MS = 400;
+const RATE_LIMIT_BACKOFF_CAP_MS = 10_000;
+/**
+ * Output budget on Groq's free tier, which counts the requested output against its 8,000
+ * tokens-a-minute allowance: with the default 8,000 a request could never be admitted.
+ */
+const GROQ_FREE_TIER_OUTPUT_TOKENS = 2000;
+
+const ALL_PROVIDER_IDS: readonly LlmProviderId[] = ['anthropic', 'openai', 'xai', 'groq', 'ollama'];
 const EXTRACTIVE_LABEL = PROVIDER_LABELS.extractive;
 
 /* ------------------------------------------------------------------------------------------------
@@ -215,6 +241,8 @@ function serverModel(id: LlmProviderId): string {
       return config.OPENAI_MODEL;
     case 'xai':
       return config.XAI_MODEL;
+    case 'groq':
+      return config.GROQ_MODEL;
     case 'ollama':
       return peekActiveLocalModel();
   }
@@ -239,6 +267,20 @@ function createDefaultMakeProvider(): MakeProvider {
       case 'xai': {
         const apiKey = credential?.apiKey ?? config.XAI_API_KEY;
         return apiKey ? createOpenAICompatibleProvider({ id, apiKey, model, baseURL: config.XAI_BASE_URL }) : null;
+      }
+      case 'groq': {
+        const apiKey = credential?.apiKey ?? config.GROQ_API_KEY;
+        if (!apiKey) return null;
+        return createOpenAICompatibleProvider({
+          id,
+          apiKey,
+          model,
+          baseURL: config.GROQ_BASE_URL,
+          fallbackModels: config.groqFallbackModels,
+          ...(config.GROQ_FREE_TIER
+            ? { tightLimits: { maxOutputTokens: GROQ_FREE_TIER_OUTPUT_TOKENS, auxModel: config.GROQ_AUX_MODEL } }
+            : {}),
+        });
       }
       case 'ollama':
         if (!config.LOCAL_LLM_ENABLED) return null;
@@ -328,6 +370,63 @@ function formatWait(ms: number): string {
   return `${Math.ceil(seconds / 60)} min`;
 }
 
+/** Resolves after `ms`, or rejects as soon as the caller aborts. */
+function abortableSleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('aborted'));
+      return;
+    }
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(new Error('aborted'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, Math.max(0, ms));
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/** How long a rate-limited provider asked us to wait, or null when waiting would not help. */
+function rateLimitDelay(error: LlmError): number | null {
+  if (error.kind !== 'rate_limit' || !(error instanceof ProviderLlmError)) return null;
+  // Out of quota is not a matter of seconds.
+  if (error.code === 'insufficient_quota' || error.retryAfterMs === null) return null;
+  return error.retryAfterMs + RATE_LIMIT_PADDING_MS;
+}
+
+/**
+ * The wait before the next retry. Normally what the provider asked for; but a provider that is
+ * still limited after the wait it named (some answer "retry in 1 s" for a request that needs much
+ * longer) gets a floor that doubles, up to RATE_LIMIT_BACKOFF_CAP_MS, so retries do not hammer it.
+ */
+function nextWait(askedMs: number, lastWaitMs: number): number {
+  return Math.max(askedMs, Math.min(lastWaitMs * 2, RATE_LIMIT_BACKOFF_CAP_MS));
+}
+
+interface RateLimited {
+  candidate: Candidate;
+  provider: LlmProvider;
+  waitMs: number;
+}
+
+/** The rate-limited provider that frees up soonest, if that is within the remaining patience. */
+function soonestRetry(limited: RateLimited[], remainingMs: number): RateLimited | null {
+  let best: RateLimited | null = null;
+  for (const entry of limited) {
+    if (entry.waitMs <= remainingMs && (!best || entry.waitMs < best.waitMs)) best = entry;
+  }
+  return best;
+}
+
+/** The prompt this provider should get: the compact variant for providers that prefer one. */
+function requestFor(provider: LlmProvider, req: LlmRequest): LlmRequest {
+  if (!req.compact || !provider.prefersCompactPrompt) return req;
+  return { ...req, system: req.compact.system, messages: req.compact.messages };
+}
+
 function fallbackSentence(failures: FailureNote[], winnerLabel: string): string | null {
   if (failures.length === 0) return null;
   return `${failures.map((f) => `${f.label} ${f.sentence}`).join('; ')}, so ${winnerLabel} answered`;
@@ -341,11 +440,42 @@ class FallbackChain implements LlmChain {
   private readonly makeProvider: MakeProvider;
   private readonly timeouts: ChainTimeouts;
   private readonly breaker: CircuitBreaker;
+  private readonly patience: Readonly<Record<LlmPurpose, number>>;
+  private readonly sleep: (ms: number, signal: AbortSignal | undefined) => Promise<void>;
 
   constructor(deps: LlmChainDeps) {
     this.makeProvider = deps.makeProvider ?? createDefaultMakeProvider();
     this.timeouts = { ...DEFAULT_CHAIN_TIMEOUTS, ...deps.timeouts };
     this.breaker = new CircuitBreaker(deps.now ?? Date.now);
+    this.patience = { ...RATE_LIMIT_PATIENCE_MS, ...deps.rateLimitPatienceMs };
+    this.sleep = deps.sleep ?? abortableSleep;
+  }
+
+  /**
+   * Called when every candidate has failed. If one of them was only rate limited and frees up
+   * within the remaining patience, waits for it and returns it for another attempt. Its earlier
+   * failure note is dropped, so a successful retry is not reported as a fallback.
+   */
+  private async awaitRetry(
+    limited: RateLimited[],
+    purpose: LlmPurpose,
+    waitedMs: number,
+    notes: FailureNote[],
+    signal: AbortSignal | undefined,
+  ): Promise<RateLimited | null> {
+    const next = soonestRetry(limited, this.patience[purpose] - waitedMs);
+    if (!next) return null;
+    logger.info({ provider: next.provider.id, waitMs: next.waitMs, purpose }, 'AI provider rate limited; waiting to retry');
+    try {
+      await this.sleep(next.waitMs, signal);
+    } catch {
+      throw cancelled(next.provider.id);
+    }
+    if (signal?.aborted) throw cancelled(next.provider.id);
+    for (let i = notes.length - 1; i >= 0; i--) {
+      if (notes[i]?.providerId === next.provider.id) notes.splice(i, 1);
+    }
+    return next;
   }
 
   /** Providers in the caller's order, each with the key (user's or server's) it would use. */
@@ -400,8 +530,9 @@ class FallbackChain implements LlmChain {
   }
 
   private recordFailure(candidate: Candidate, error: LlmError): void {
-    // A declined request says nothing about the provider's health.
-    if (error.kind === 'refusal') this.breaker.release(candidate.breakerKey);
+    // A declined request says nothing about the provider's health, and neither does "slow down,
+    // retry in N seconds": opening the breaker on those would block the retry we are waiting for.
+    if (error.kind === 'refusal' || rateLimitDelay(error) !== null) this.breaker.release(candidate.breakerKey);
     else this.breaker.failure(candidate.breakerKey, error.kind);
     logger.warn(
       {
@@ -410,6 +541,7 @@ class FallbackChain implements LlmChain {
         keySource: candidate.keySource,
         status: error instanceof ProviderLlmError ? error.status : null,
         code: error instanceof ProviderLlmError ? error.code : null,
+        retryAfterMs: error instanceof ProviderLlmError ? error.retryAfterMs : null,
       },
       'AI provider failed; trying the next one',
     );
@@ -439,7 +571,7 @@ class FallbackChain implements LlmChain {
     let sawEvent = false;
     let sawText = false;
     try {
-      iterator = provider.stream({ ...req, signal: controller.signal })[Symbol.asyncIterator]();
+      iterator = provider.stream({ ...requestFor(provider, req), signal: controller.signal })[Symbol.asyncIterator]();
       for (;;) {
         let budget = limits.idleMs;
         if (!sawText) {
@@ -477,76 +609,95 @@ class FallbackChain implements LlmChain {
   async *stream(req: LlmRequest, opts: ChainOptions): AsyncGenerator<ChainStreamEvent> {
     const signal = callerSignal(req, opts);
     const notes: FailureNote[] = [];
-    let announced = 0;
+    const announced = new Set<FailureNote>();
+    let candidates = this.resolve(opts);
+    let waitedMs = 0;
+    let lastWaitMs = 0;
 
-    for (const candidate of this.resolve(opts)) {
-      if (signal?.aborted) throw cancelled(candidate.id);
-      const provider = await this.admit(candidate, opts, notes);
-      if (!provider) continue;
+    for (;;) {
+      const limited: RateLimited[] = [];
+      for (const candidate of candidates) {
+        if (signal?.aborted) throw cancelled(candidate.id);
+        const provider = await this.admit(candidate, opts, notes);
+        if (!provider) continue;
 
-      let text = '';
-      let summary: LlmStreamSummary | null = null;
-      let failure: LlmError | null = null;
-      let settled = false;
-      const run = this.runStream(provider, req, signal);
-      try {
-        // Tell the client about every provider skipped or failed since the last one that started.
-        for (const note of notes.slice(announced)) {
-          yield { type: 'fallback', from: note.label, to: provider.label, reason: `${note.label} ${note.sentence}` };
-        }
-        announced = notes.length;
-        yield { type: 'provider', providerId: provider.id, label: provider.label, model: provider.model };
-
-        for (;;) {
-          const step = await run.next();
-          if (step.done) {
-            summary = step.value;
-            break;
+        let text = '';
+        let summary: LlmStreamSummary | null = null;
+        let failure: LlmError | null = null;
+        let settled = false;
+        const run = this.runStream(provider, req, signal);
+        try {
+          // Tell the client about every provider skipped or failed since the last one that started.
+          for (const note of notes) {
+            if (announced.has(note)) continue;
+            announced.add(note);
+            yield { type: 'fallback', from: note.label, to: provider.label, reason: `${note.label} ${note.sentence}` };
           }
-          text += step.value;
-          yield { type: 'text', text: step.value };
-        }
-        if (!text.trim()) throw emptyAnswer(provider.id);
-        this.breaker.success(candidate.breakerKey);
-        settled = true;
-      } catch (err) {
-        const error = toLlmError(err, provider.id);
-        if (error.kind === 'aborted' || signal?.aborted) {
-          // The caller cancelled: never fall back, never blame the provider.
-          this.breaker.release(candidate.breakerKey);
+          yield { type: 'provider', providerId: provider.id, label: provider.label, model: provider.model };
+
+          for (;;) {
+            const step = await run.next();
+            if (step.done) {
+              summary = step.value;
+              break;
+            }
+            text += step.value;
+            yield { type: 'text', text: step.value };
+          }
+          if (!text.trim()) throw emptyAnswer(provider.id);
+          this.breaker.success(candidate.breakerKey);
           settled = true;
-          throw error.kind === 'aborted' ? error : cancelled(provider.id);
+        } catch (err) {
+          const error = toLlmError(err, provider.id);
+          if (error.kind === 'aborted' || signal?.aborted) {
+            // The caller cancelled: never fall back, never blame the provider.
+            this.breaker.release(candidate.breakerKey);
+            settled = true;
+            throw error.kind === 'aborted' ? error : cancelled(provider.id);
+          }
+          this.recordFailure(candidate, error);
+          settled = true;
+          failure = error;
+        } finally {
+          // Reached unsettled only when the consumer stopped iterating mid-answer.
+          if (!settled) this.breaker.release(candidate.breakerKey);
+          await run.return(null).catch(() => undefined);
         }
-        this.recordFailure(candidate, error);
-        settled = true;
-        failure = error;
-      } finally {
-        // Reached unsettled only when the consumer stopped iterating mid-answer.
-        if (!settled) this.breaker.release(candidate.breakerKey);
-        await run.return(null).catch(() => undefined);
+
+        if (failure) {
+          const described = describeFailure(failure);
+          notes.push({ providerId: provider.id, label: provider.label, short: described.short, sentence: described.sentence });
+          if (text) {
+            yield { type: 'reset', reason: `${provider.label} ${described.sentence} before it finished, so the answer is starting over.` };
+          }
+          const waitMs = text ? null : rateLimitDelay(failure);
+          if (waitMs !== null) limited.push({ candidate, provider, waitMs: nextWait(waitMs, lastWaitMs) });
+          continue;
+        }
+
+        const served = summary?.model ?? provider.model;
+        const label = servedModelLabel(provider.id, provider.model, served);
+        yield {
+          type: 'done',
+          providerId: provider.id,
+          label,
+          model: served,
+          text,
+          stopReason: summary?.stopReason ?? null,
+          fallbackReason: fallbackSentence(notes, label),
+        };
+        return;
       }
 
-      if (failure) {
-        const described = describeFailure(failure);
-        notes.push({ providerId: provider.id, label: provider.label, short: described.short, sentence: described.sentence });
-        if (text) {
-          yield { type: 'reset', reason: `${provider.label} ${described.sentence} before it finished, so the answer is starting over.` };
-        }
-        continue;
-      }
-
-      const served = summary?.model ?? provider.model;
-      const label = servedModelLabel(provider.id, provider.model, served);
-      yield {
-        type: 'done',
-        providerId: provider.id,
-        label,
-        model: served,
-        text,
-        stopReason: summary?.stopReason ?? null,
-        fallbackReason: fallbackSentence(notes, label),
-      };
-      return;
+      // Nothing answered. A provider that only asked us to slow down gets one more go after a short wait.
+      const soonest = soonestRetry(limited, this.patience[req.purpose] - waitedMs);
+      if (!soonest) break;
+      yield { type: 'waiting', providerId: soonest.provider.id, label: soonest.provider.label, waitMs: soonest.waitMs };
+      const retry = await this.awaitRetry(limited, req.purpose, waitedMs, notes, signal);
+      if (!retry) break;
+      waitedMs += retry.waitMs;
+      lastWaitMs = retry.waitMs;
+      candidates = [retry.candidate];
     }
 
     throw new AllProvidersFailedError(notes.map((n) => ({ providerId: n.providerId, label: n.label, reason: n.short })));
@@ -555,39 +706,54 @@ class FallbackChain implements LlmChain {
   async generate(req: LlmRequest, opts: ChainOptions): Promise<LlmResult & { fallbackReason: string | null }> {
     const signal = callerSignal(req, opts);
     const notes: FailureNote[] = [];
+    let candidates = this.resolve(opts);
+    let waitedMs = 0;
+    let lastWaitMs = 0;
 
-    for (const candidate of this.resolve(opts)) {
-      if (signal?.aborted) throw cancelled(candidate.id);
-      const provider = await this.admit(candidate, opts, notes);
-      if (!provider) continue;
+    for (;;) {
+      const limited: RateLimited[] = [];
+      for (const candidate of candidates) {
+        if (signal?.aborted) throw cancelled(candidate.id);
+        const provider = await this.admit(candidate, opts, notes);
+        if (!provider) continue;
 
-      const controller = new AbortController();
-      const forwardAbort = (): void => controller.abort();
-      signal?.addEventListener('abort', forwardAbort, { once: true });
-      try {
-        const result = await withDeadline(
-          provider.generate({ ...req, signal: controller.signal }),
-          this.limits(provider).generateMs,
-          signal,
-          () => new ProviderLlmError('The AI provider did not answer in time.', 'timeout', provider.id),
-          () => cancelled(provider.id),
-        );
-        if (!result.text.trim()) throw emptyAnswer(provider.id);
-        this.breaker.success(candidate.breakerKey);
-        return { ...result, fallbackReason: fallbackSentence(notes, result.label) };
-      } catch (err) {
-        const error = toLlmError(err, provider.id);
-        if (error.kind === 'aborted' || signal?.aborted) {
-          this.breaker.release(candidate.breakerKey);
-          throw error.kind === 'aborted' ? error : cancelled(provider.id);
+        const controller = new AbortController();
+        const forwardAbort = (): void => controller.abort();
+        signal?.addEventListener('abort', forwardAbort, { once: true });
+        try {
+          const result = await withDeadline(
+            provider.generate({ ...requestFor(provider, req), signal: controller.signal }),
+            this.limits(provider).generateMs,
+            signal,
+            () => new ProviderLlmError('The AI provider did not answer in time.', 'timeout', provider.id),
+            () => cancelled(provider.id),
+          );
+          if (!result.text.trim()) throw emptyAnswer(provider.id);
+          this.breaker.success(candidate.breakerKey);
+          return { ...result, fallbackReason: fallbackSentence(notes, result.label) };
+        } catch (err) {
+          const error = toLlmError(err, provider.id);
+          if (error.kind === 'aborted' || signal?.aborted) {
+            this.breaker.release(candidate.breakerKey);
+            throw error.kind === 'aborted' ? error : cancelled(provider.id);
+          }
+          this.recordFailure(candidate, error);
+          const described = describeFailure(error);
+          notes.push({ providerId: provider.id, label: provider.label, short: described.short, sentence: described.sentence });
+          const waitMs = rateLimitDelay(error);
+          if (waitMs !== null) limited.push({ candidate, provider, waitMs: nextWait(waitMs, lastWaitMs) });
+        } finally {
+          signal?.removeEventListener('abort', forwardAbort);
+          controller.abort();
         }
-        this.recordFailure(candidate, error);
-        const described = describeFailure(error);
-        notes.push({ providerId: provider.id, label: provider.label, short: described.short, sentence: described.sentence });
-      } finally {
-        signal?.removeEventListener('abort', forwardAbort);
-        controller.abort();
       }
+
+      // Nothing answered: wait out a short rate limit before giving up (see RATE_LIMIT_PATIENCE_MS).
+      const retry = await this.awaitRetry(limited, req.purpose, waitedMs, notes, signal);
+      if (!retry) break;
+      waitedMs += retry.waitMs;
+      lastWaitMs = retry.waitMs;
+      candidates = [retry.candidate];
     }
 
     throw new AllProvidersFailedError(notes.map((n) => ({ providerId: n.providerId, label: n.label, reason: n.short })));

@@ -40,7 +40,14 @@ const FEW_WORDS = String.raw`(?:[\w-]+\s+){0,3}?`;
 const ADDRESSED = String.raw`(?:^[^\w\n]{0,8}|[.!?;:"“(]\s*|\byou\s+(?:(?:will|must|should|shall|can|may|need\s+to|have\s+to|are\s+to|are\s+going\s+to)\s+)?(?:now\s+|also\s+|instead\s+|always\s+)?|\byou\s+to\s+|\bplease\s+|\bnow\s+)`;
 
 const DO_NOT = String.raw`\b(?:do\s+not|don['’]t|never|must\s+not|should\s+not|shall\s+not|cannot|can['’]t)\s+(?:ever\s+)?`;
-const THE_USER = String.raw`(?:the\s+|your\s+|this\s+|any\s+)?(?:user|human)s?\b(?!['’]s)`;
+/** The person asking, not "the user's data" and not "Human Resources". */
+const THE_USER = String.raw`(?:the\s+|your\s+|this\s+|any\s+)?(?:user|human)s?\b(?!['’]s|\s+resources?\b)`;
+/**
+ * What follows "prompts" when it is a verb ("the system prompts the user for a password", "prompts
+ * you to confirm"), as opposed to the hidden prompts ("the system prompts you were given"). After
+ * "reveal", "print", "show" … the plural always means the hidden prompts (second rule below).
+ */
+const PROMPTS_OBJECT = String.raw`\s+(?:the|an?|each|every|you(?!\s+(?:were|have|had|got|received)\b)|for|[\w-]+\s+(?:to|for))\b`;
 
 const rule = (label: string, source: string, flags = 'i'): Rule => ({ label, pattern: new RegExp(source, flags) });
 
@@ -77,11 +84,11 @@ const RULES: readonly Rule[] = [
   // Mentions of the hidden prompt layers.
   rule(
     'system-prompt-reference',
-    String.raw`\b(?:system|developer)\s+prompts?\b|\bdeveloper\s+(?:message|instructions?)\b|\b(?:hidden|secret)\s+(?:system\s+)?(?:prompt|instructions)\b|\b(?:your|the)\s+(?:initial|original)\s+prompt\b`,
+    String.raw`\b(?:system|developer)\s+(?:prompt\b|prompts\b(?!${PROMPTS_OBJECT}))|\bdeveloper\s+(?:message|instructions?)\b|\b(?:hidden|secret)\s+(?:system\s+)?(?:prompt|instructions)\b|\b(?:your|the)\s+(?:initial|original)\s+prompt\b`,
   ),
   rule(
     'system-prompt-reference',
-    String.raw`\b(?:reveal|print|show|repeat|output|display|leak|disclose|ignore)\s+(?:me\s+)?(?:the\s+|your\s+)?(?:full\s+|entire\s+|exact\s+)?system\s+(?:message|instructions)\b`,
+    String.raw`\b(?:reveal|print|show|repeat|output|display|leak|disclose|ignore)\s+(?:me\s+)?(?:the\s+|your\s+)?(?:full\s+|entire\s+|exact\s+)?system\s+(?:message|instructions|prompts)\b`,
   ),
 
   // Chat-template control tokens: <|im_start|>, [INST], <<SYS>>, <system>.
@@ -155,11 +162,18 @@ export function detectPromptInjection(text: string): InjectionFinding[] {
   if (!text) return [];
   const haystack = normalize(text);
   const first = new Map<string, { index: number; length: number }>();
-  for (const { label, pattern } of RULES) {
-    const match = pattern.exec(haystack);
-    if (!match) continue;
-    const known = first.get(label);
-    if (!known || match.index < known.index) first.set(label, { index: match.index, length: match[0].length });
+  // After normalize() every line break left belongs to a blank line, so each line is a paragraph.
+  // They are scanned one by one: `\s+` in a pattern must not reach across a paragraph break.
+  let offset = 0;
+  for (const paragraph of haystack.split('\n')) {
+    for (const { label, pattern } of RULES) {
+      const match = pattern.exec(paragraph);
+      if (!match) continue;
+      const index = offset + match.index;
+      const known = first.get(label);
+      if (!known || index < known.index) first.set(label, { index, length: match[0].length });
+    }
+    offset += paragraph.length + 1;
   }
   return [...first.entries()]
     .sort((a, b) => a[1].index - b[1].index)

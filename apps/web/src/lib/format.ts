@@ -114,6 +114,7 @@ export const PROVIDER_NAMES: Record<LlmProviderId, string> = {
   anthropic: "Claude",
   openai: "OpenAI",
   xai: "Grok",
+  groq: "Groq",
   ollama: "Local model",
 };
 

@@ -10,7 +10,7 @@ import {
   RateLimitError,
 } from 'openai';
 import { describe, expect, it } from 'vitest';
-import type { ProviderLlmError } from '../../../src/llm/errors.js';
+import { ProviderLlmError } from '../../../src/llm/errors.js';
 import { buildResponsesParams, createOpenAICompatibleProvider, mapOpenAIError } from '../../../src/llm/openai-compatible.js';
 import { LlmError } from '../../../src/llm/types.js';
 import { drain, failure, request } from './helpers.js';
@@ -61,6 +61,188 @@ function answerEvents(chunks: string[], final: SseEvent = event('response.comple
 function provider(id: 'openai' | 'xai', fetch: typeof globalThis.fetch, model = id === 'openai' ? 'gpt-6.2-sol' : 'grok-4.7') {
   return createOpenAICompatibleProvider({ id, apiKey: API_KEY, model, fetch });
 }
+
+describe('tight-limit tiers (Groq free tier)', () => {
+  const req = request({ maxTokens: 8000 });
+
+  it('caps the output budget, because the tier counts it against tokens per minute', () => {
+    const tight = { model: 'openai/gpt-oss-120b', tightLimits: { maxOutputTokens: 2000 } };
+    expect(buildResponsesParams(tight, req).max_output_tokens).toBe(2000);
+    // A smaller request keeps its own budget; without tight limits nothing is capped.
+    expect(buildResponsesParams(tight, { ...req, maxTokens: 300 }).max_output_tokens).toBe(300);
+    expect(buildResponsesParams({ model: 'openai/gpt-oss-120b' }, req).max_output_tokens).toBe(8000);
+  });
+
+  it('runs everything except answers on the second model, and never lets the SDK sleep through a 429', async () => {
+    const tight = { maxOutputTokens: 2000, auxModel: 'openai/gpt-oss-20b' };
+    const transport = fakeFetch((recorded) =>
+      recorded.body.stream === true
+        ? sseResponse(answerEvents(['ok']))
+        : jsonResponse(429, { error: { message: 'slow down', type: 'tokens', code: 'rate_limit_exceeded' } }, { 'retry-after': '30' }),
+    );
+    const groq = createOpenAICompatibleProvider({
+      id: 'groq',
+      apiKey: API_KEY,
+      model: 'openai/gpt-oss-120b',
+      fetch: transport.fetch,
+      tightLimits: tight,
+    });
+
+    for await (const _ of groq.stream(request({ purpose: 'answer' }))) void _;
+    await expect(groq.generate(request({ purpose: 'overview' }))).rejects.toMatchObject({ kind: 'rate_limit', retryAfterMs: 30_000 });
+
+    expect(transport.requests.map((r) => r.body.model)).toEqual(['openai/gpt-oss-120b', 'openai/gpt-oss-20b']);
+    // One request each: the 429 came straight back instead of being retried inside the SDK.
+    expect(transport.requests).toHaveLength(2);
+  });
+
+  it('asks the chain for the compact prompt only when limits are tight', () => {
+    const base = { id: 'groq' as const, apiKey: 'test-key', model: 'openai/gpt-oss-120b' };
+    expect(createOpenAICompatibleProvider({ ...base, tightLimits: { maxOutputTokens: 2000 } }).prefersCompactPrompt).toBe(true);
+    expect(createOpenAICompatibleProvider(base).prefersCompactPrompt).toBe(false);
+    expect(createOpenAICompatibleProvider(base).label).toBe('gpt-oss-120b (Groq)');
+  });
+});
+
+describe('fallback models (a used-up daily allowance)', () => {
+  const MAIN = 'openai/gpt-oss-120b';
+  const SECOND = 'openai/gpt-oss-20b';
+  const THIRD = 'qwen/qwen3.8-27b';
+  const DAY_LIMIT_SECONDS = 1262;
+
+  const limited = (retryAfterSeconds: number): Response =>
+    jsonResponse(
+      429,
+      { error: { message: 'slow down', type: 'tokens', code: 'rate_limit_exceeded' } },
+      { 'retry-after': String(retryAfterSeconds) },
+    );
+  const answered = (model: string, stream: boolean): Response =>
+    stream
+      ? sseResponse(answerEvents(['ok'], event('response.completed', { response: responseObject({ model }) })))
+      : jsonResponse(200, responseObject({ model }));
+
+  function groq(respond: (model: string, stream: boolean) => Response, fallbackModels: string[] = [SECOND, THIRD]) {
+    const clock = { now: 1_000_000 };
+    const transport = fakeFetch((recorded) => respond(String(recorded.body.model), recorded.body.stream === true));
+    const provider = createOpenAICompatibleProvider({
+      id: 'groq',
+      apiKey: API_KEY,
+      model: MAIN,
+      fetch: transport.fetch,
+      tightLimits: { maxOutputTokens: 2000, auxModel: SECOND },
+      fallbackModels,
+      now: () => clock.now,
+    });
+    return { provider, clock, asked: () => transport.requests.map((r) => r.body.model) };
+  }
+
+  it('answers with the next model when the main one is out for the day, and reports which one answered', async () => {
+    const { provider, asked } = groq((model, stream) => (model === MAIN ? limited(DAY_LIMIT_SECONDS) : answered(model, stream)));
+
+    const { text, summary } = await drain(provider.stream(request({ purpose: 'answer' })));
+
+    expect(text).toBe('ok');
+    expect(summary).toEqual({ model: SECOND, stopReason: 'completed' });
+    expect(asked()).toEqual([MAIN, SECOND]);
+  });
+
+  it('does not switch models for a limit that clears in seconds: the chain waits for the better model', async () => {
+    const { provider, asked } = groq((model, stream) => (model === MAIN ? limited(12) : answered(model, stream)));
+
+    await expect(drain(provider.stream(request({ purpose: 'answer' })))).rejects.toMatchObject({
+      kind: 'rate_limit',
+      retryAfterMs: 12_000,
+    });
+    expect(asked()).toEqual([MAIN]);
+  });
+
+  it('stops asking a used-up model for a while, then tries it first again', async () => {
+    const { provider, clock, asked } = groq((model, stream) => (model === MAIN ? limited(DAY_LIMIT_SECONDS) : answered(model, stream)));
+
+    await drain(provider.stream(request({ purpose: 'answer' })));
+    await drain(provider.stream(request({ purpose: 'answer' })));
+    expect(asked()).toEqual([MAIN, SECOND, SECOND]);
+
+    clock.now += 5 * 60_000 + 1;
+    await drain(provider.stream(request({ purpose: 'answer' })));
+    expect(asked()).toEqual([MAIN, SECOND, SECOND, MAIN, SECOND]);
+  });
+
+  it('comes back sooner to a model whose limit clears sooner', async () => {
+    const { provider, clock, asked } = groq((model, stream) => (model === MAIN ? limited(90) : answered(model, stream)));
+
+    await drain(provider.stream(request({ purpose: 'answer' })));
+    clock.now += 91_000;
+    await drain(provider.stream(request({ purpose: 'answer' })));
+
+    expect(asked()).toEqual([MAIN, SECOND, MAIN, SECOND]);
+  });
+
+  it('reports the limit that clears soonest when every model is limited', async () => {
+    const shortOnSecond = groq((model) => (model === MAIN ? limited(DAY_LIMIT_SECONDS) : limited(8)));
+    // Eight seconds is worth waiting for, so the third model is left alone.
+    await expect(drain(shortOnSecond.provider.stream(request({ purpose: 'answer' })))).rejects.toMatchObject({
+      kind: 'rate_limit',
+      retryAfterMs: 8000,
+    });
+    expect(shortOnSecond.asked()).toEqual([MAIN, SECOND]);
+
+    const waits: Record<string, number> = { [MAIN]: DAY_LIMIT_SECONDS, [SECOND]: 600, [THIRD]: 300 };
+    const allOut = groq((model) => limited(waits[model] ?? 1));
+    await expect(drain(allOut.provider.stream(request({ purpose: 'answer' })))).rejects.toMatchObject({
+      kind: 'rate_limit',
+      retryAfterMs: 300_000,
+    });
+    expect(allOut.asked()).toEqual([MAIN, SECOND, THIRD]);
+  });
+
+  it('still tries the used-up models when nothing else is left', async () => {
+    const { provider, asked } = groq(() => limited(DAY_LIMIT_SECONDS));
+
+    await failure(() => drain(provider.stream(request({ purpose: 'answer' }))));
+    await failure(() => drain(provider.stream(request({ purpose: 'answer' }))));
+
+    expect(asked()).toEqual([MAIN, SECOND, THIRD, MAIN, SECOND, THIRD]);
+  });
+
+  it('treats any other failure as final', async () => {
+    const { provider, asked } = groq(() => jsonResponse(401, { error: { message: 'bad key', code: 'invalid_api_key' } }));
+
+    await expect(drain(provider.stream(request({ purpose: 'answer' })))).rejects.toMatchObject({ kind: 'auth' });
+    expect(asked()).toEqual([MAIN]);
+  });
+
+  it('reports the model that was asked for when a fallback fails for another reason', async () => {
+    const { provider, asked } = groq((model) =>
+      model === MAIN ? limited(DAY_LIMIT_SECONDS) : jsonResponse(404, { error: { message: 'no such model', code: 'model_not_found' } }),
+    );
+
+    await expect(drain(provider.stream(request({ purpose: 'answer' })))).rejects.toMatchObject({
+      kind: 'rate_limit',
+      retryAfterMs: DAY_LIMIT_SECONDS * 1000,
+    });
+    expect(asked()).toEqual([MAIN, SECOND]);
+  });
+
+  it('lets summaries, which start on the second model, fall back too', async () => {
+    const { provider, asked } = groq((model, stream) => (model === SECOND ? limited(DAY_LIMIT_SECONDS) : answered(model, stream)));
+
+    const result = await provider.generate(request({ purpose: 'overview' }));
+
+    expect(result).toMatchObject({ providerId: 'groq', model: THIRD, label: 'qwen3.8-27b (Groq)', text: 'The fee is $5,000 [2].' });
+    expect(asked()).toEqual([SECOND, THIRD]);
+  });
+
+  it('changes nothing when no fallback models are configured', async () => {
+    const { provider, asked } = groq(() => limited(DAY_LIMIT_SECONDS), []);
+
+    await expect(drain(provider.stream(request({ purpose: 'answer' })))).rejects.toMatchObject({
+      kind: 'rate_limit',
+      retryAfterMs: DAY_LIMIT_SECONDS * 1000,
+    });
+    expect(asked()).toEqual([MAIN]);
+  });
+});
 
 describe('buildResponsesParams', () => {
   it('uses instructions + input messages and never sends temperature', () => {
@@ -126,6 +308,17 @@ describe('mapOpenAIError', () => {
   const headers = new Headers({ 'x-request-id': 'req_1' });
   const body = (code: string | null, message = 'details from the provider'): Record<string, unknown> => ({
     error: { message, type: 'invalid_request_error', param: null, code },
+  });
+
+  it('keeps how long a rate-limited provider asked us to wait', () => {
+    const limited = APIError.generate(429, body('rate_limit_exceeded'), undefined, new Headers({ 'retry-after': '14' }));
+    const mapped = mapOpenAIError(limited, 'groq');
+    expect(mapped).toBeInstanceOf(ProviderLlmError);
+    expect(mapped).toMatchObject({ kind: 'rate_limit', retryAfterMs: 14_000 });
+    // No header, or not a rate limit: nothing to wait for.
+    expect(mapOpenAIError(APIError.generate(429, body(null), undefined, headers), 'groq')).toMatchObject({ retryAfterMs: null });
+    const busy = APIError.generate(503, body(null), undefined, new Headers({ 'retry-after': '5' }));
+    expect(mapOpenAIError(busy, 'groq')).toMatchObject({ kind: 'overloaded', retryAfterMs: null });
   });
 
   it.each([

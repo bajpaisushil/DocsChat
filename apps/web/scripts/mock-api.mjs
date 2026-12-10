@@ -593,7 +593,7 @@ function seedDemo() {
 function defaultSettings({ openaiKey }) {
   return {
     byokEnabled: true,
-    order: ["anthropic", "openai", "xai", "ollama"],
+    order: ["anthropic", "openai", "xai", "groq", "ollama"],
     providers: [
       {
         provider: "anthropic",
@@ -625,6 +625,17 @@ function defaultSettings({ openaiKey }) {
         model: null,
         defaultModel: "grok-4.7",
         suggestedModels: ["grok-4.7", "grok-4.3", "grok-4.20-0309-reasoning"],
+        serverKeyAvailable: false,
+        updatedAt: null,
+      },
+      {
+        provider: "groq",
+        label: "Groq",
+        hasUserKey: false,
+        last4: null,
+        model: null,
+        defaultModel: "openai/gpt-oss-120b",
+        suggestedModels: ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
         serverKeyAvailable: false,
         updatedAt: null,
       },
@@ -1060,6 +1071,7 @@ function systemStatus(account) {
     if (id === "anthropic") return cloud(id, "Claude", "claude-opus-5-5", role);
     if (id === "openai") return cloud(id, "OpenAI", "gpt-6.2-sol", role);
     if (id === "xai") return cloud(id, "Grok", "grok-4.7", role);
+    if (id === "groq") return cloud(id, "Groq", "openai/gpt-oss-120b", role);
     return {
       id: "ollama",
       label: "Local model",
@@ -1406,7 +1418,7 @@ async function handle(req, res) {
     if (method === "GET" && route.length === 2) return send(res, 200, account.settings);
     if (method === "PUT" && route[2] === "order") {
       const body = await readJson(req);
-      const valid = ["anthropic", "openai", "xai", "ollama"];
+      const valid = ["anthropic", "openai", "xai", "groq", "ollama"];
       if (!Array.isArray(body?.order) || !body.order.every((p) => valid.includes(p))) {
         return fail(res, 400, "validation_failed", "Invalid order.");
       }

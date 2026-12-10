@@ -2,7 +2,7 @@
 
 import type { CitationDTO } from "@docschat/shared";
 import { FileText, FileClock, Table2 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/popover";
 import { pageRange } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -28,12 +28,29 @@ export function CitationChip({ citation, onOpen }: { citation: CitationDTO; onOp
   // Controlled so the peek closes as soon as the full source drawer opens (the pointer is still
   // over the chip, so an uncontrolled hover card would stay on top of the drawer).
   const [peekOpen, setPeekOpen] = useState(false);
+  // A click can land before the hover delay has run out. The pending "open" would then put the
+  // peek on top of the drawer, where it also swallows the first Escape. So after a click the peek
+  // stays shut until the chip is hovered again or reached with the keyboard.
+  const clicked = useRef(false);
   return (
-    <HoverCard openDelay={120} closeDelay={80} open={peekOpen} onOpenChange={setPeekOpen}>
+    <HoverCard
+      openDelay={120}
+      closeDelay={80}
+      open={peekOpen}
+      onOpenChange={(open) => setPeekOpen(open && !clicked.current)}
+    >
       <HoverCardTrigger asChild>
         <button
           type="button"
+          onPointerEnter={() => {
+            clicked.current = false;
+          }}
+          onFocus={(event) => {
+            // Focus handed back by the closing drawer after a mouse click is not a request to peek.
+            if (event.currentTarget.matches(":focus-visible")) clicked.current = false;
+          }}
           onClick={() => {
+            clicked.current = true;
             setPeekOpen(false);
             onOpen();
           }}

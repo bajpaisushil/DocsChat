@@ -55,7 +55,7 @@ const EnvSchema = z.object({
   MAX_UPLOAD_MB: num(50),
 
   // ---- Generation providers (tried in LLM_ORDER; any can be absent) ----
-  LLM_ORDER: z.preprocess(emptyToUndefined, z.string().default('anthropic,openai,xai,ollama')),
+  LLM_ORDER: z.preprocess(emptyToUndefined, z.string().default('anthropic,openai,xai,groq,ollama')),
   ANTHROPIC_API_KEY: str(),
   ANTHROPIC_MODEL: z.preprocess(emptyToUndefined, z.string().default('claude-opus-5-5')),
   ANTHROPIC_EFFORT: z.preprocess(
@@ -68,6 +68,26 @@ const EnvSchema = z.object({
   XAI_API_KEY: str(),
   XAI_MODEL: z.preprocess(emptyToUndefined, z.string().default('grok-4.7')),
   XAI_BASE_URL: z.preprocess(emptyToUndefined, z.string().default('https://api.x.ai/v1')),
+  /** Groq (groq.com) serves open models behind an OpenAI-compatible Responses API. Not xAI's Grok. */
+  GROQ_API_KEY: str(),
+  GROQ_MODEL: z.preprocess(emptyToUndefined, z.string().default('openai/gpt-oss-120b')),
+  GROQ_BASE_URL: z.preprocess(emptyToUndefined, z.string().default('https://api.groq.com/openai/v1')),
+  /**
+   * Groq's free tier allows 8,000 tokens a minute per model and counts the requested output budget
+   * against it. When true, Groq gets the compact prompt and a 2,000-token output budget, so a
+   * question fits in the allowance. Set to false on a paid tier.
+   */
+  GROQ_FREE_TIER: bool(true),
+  /**
+   * Free tier only: the model for summaries, query rewrites and titles. Each Groq model has its own
+   * per-minute allowance, so background work on a second model does not slow down answers.
+   */
+  GROQ_AUX_MODEL: z.preprocess(emptyToUndefined, z.string().default('openai/gpt-oss-20b')),
+  /**
+   * Models to answer with when GROQ_MODEL has used up its allowance for longer than a short wait
+   * covers (the free tier also has a daily token budget per model), in order. "none" turns it off.
+   */
+  GROQ_FALLBACK_MODELS: z.preprocess(emptyToUndefined, z.string().default('openai/gpt-oss-20b,qwen/qwen3.8-27b')),
   LOCAL_LLM_ENABLED: bool(true),
   OLLAMA_URL: z.preprocess(emptyToUndefined, z.string().default('http://localhost:11434')),
   OLLAMA_MODEL: z.preprocess(emptyToUndefined, z.string().default('qwen2.5:3b')),
@@ -98,12 +118,14 @@ const EnvSchema = z.object({
   DATA_DIR: z.preprocess(emptyToUndefined, z.string().default(resolve(repoRoot, '.data'))),
 });
 
-type LlmId = 'anthropic' | 'openai' | 'xai' | 'ollama';
-const LLM_IDS: readonly LlmId[] = ['anthropic', 'openai', 'xai', 'ollama'];
+type LlmId = 'anthropic' | 'openai' | 'xai' | 'groq' | 'ollama';
+const LLM_IDS: readonly LlmId[] = ['anthropic', 'openai', 'xai', 'groq', 'ollama'];
 
 export type AppConfig = z.infer<typeof EnvSchema> & {
   appOrigins: string[];
   llmOrder: LlmId[];
+  /** GROQ_FALLBACK_MODELS as a list (empty when set to "none"). */
+  groqFallbackModels: string[];
   maxUploadBytes: number;
   isProduction: boolean;
   repoRoot: string;
@@ -129,6 +151,9 @@ function load(): AppConfig {
     LOCAL_LLM_ENABLED: env.DEPLOYMENT === 'vercel' ? false : env.LOCAL_LLM_ENABLED,
     appOrigins: env.APP_ORIGIN.split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean),
     llmOrder: llmOrder.length ? llmOrder : [...LLM_IDS],
+    groqFallbackModels: env.GROQ_FALLBACK_MODELS.split(',')
+      .map((s) => s.trim())
+      .filter((s) => s !== '' && s.toLowerCase() !== 'none'),
     maxUploadBytes: Math.round(env.MAX_UPLOAD_MB * 1024 * 1024),
     isProduction: env.NODE_ENV === 'production',
     repoRoot,

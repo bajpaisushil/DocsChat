@@ -21,13 +21,14 @@ import { logger } from '../logger.js';
  * provider order. Keys are decrypted only in memory, per request, to build ChainOptions.
  */
 
-export const CLOUD_PROVIDERS: readonly CloudProviderId[] = ['anthropic', 'openai', 'xai'];
-export const LLM_PROVIDERS: readonly LlmProviderId[] = ['anthropic', 'openai', 'xai', 'ollama'];
+export const CLOUD_PROVIDERS: readonly CloudProviderId[] = ['anthropic', 'openai', 'xai', 'groq'];
+export const LLM_PROVIDERS: readonly LlmProviderId[] = ['anthropic', 'openai', 'xai', 'groq', 'ollama'];
 
 const KEY_LABELS: Record<CloudProviderId, string> = {
   anthropic: 'Anthropic (Claude)',
   openai: 'OpenAI',
   xai: 'xAI (Grok)',
+  groq: 'Groq',
 };
 
 export const MAX_API_KEY_LENGTH = 512;
@@ -38,16 +39,31 @@ export function isCloudProvider(value: string): value is CloudProviderId {
   return (CLOUD_PROVIDERS as readonly string[]).includes(value);
 }
 
+// Exhaustive switches on purpose: adding a provider must fail to compile here, not borrow another's settings.
 export function serverDefaultModel(provider: CloudProviderId): string {
-  if (provider === 'anthropic') return config.ANTHROPIC_MODEL;
-  if (provider === 'openai') return config.OPENAI_MODEL;
-  return config.XAI_MODEL;
+  switch (provider) {
+    case 'anthropic':
+      return config.ANTHROPIC_MODEL;
+    case 'openai':
+      return config.OPENAI_MODEL;
+    case 'xai':
+      return config.XAI_MODEL;
+    case 'groq':
+      return config.GROQ_MODEL;
+  }
 }
 
 export function serverKeyAvailable(provider: CloudProviderId): boolean {
-  if (provider === 'anthropic') return Boolean(config.ANTHROPIC_API_KEY);
-  if (provider === 'openai') return Boolean(config.OPENAI_API_KEY);
-  return Boolean(config.XAI_API_KEY);
+  switch (provider) {
+    case 'anthropic':
+      return Boolean(config.ANTHROPIC_API_KEY);
+    case 'openai':
+      return Boolean(config.OPENAI_API_KEY);
+    case 'xai':
+      return Boolean(config.XAI_API_KEY);
+    case 'groq':
+      return Boolean(config.GROQ_API_KEY);
+  }
 }
 
 /** Drops unknown ids and duplicates; null when nothing usable is left. */
@@ -63,7 +79,7 @@ export function sanitizeOrder(order: readonly string[] | null | undefined): LlmP
 
 /** PUT /api/settings/ai/order: a permutation of a (non-empty) subset of the generation providers. */
 export const providerOrderSchema = z
-  .array(z.enum(['anthropic', 'openai', 'xai', 'ollama']))
+  .array(z.enum(['anthropic', 'openai', 'xai', 'groq', 'ollama']))
   .min(1, 'Choose at least one provider')
   .max(LLM_PROVIDERS.length)
   .refine((ids) => new Set(ids).size === ids.length, 'Each provider may appear only once');

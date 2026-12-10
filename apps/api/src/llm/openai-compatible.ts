@@ -11,7 +11,15 @@ import OpenAI, {
   RateLimitError,
 } from 'openai';
 import { config } from '../config.js';
-import { ProviderLlmError, isAbortLike, isTimeoutLike, kindFromStatus, type LlmErrorCode } from './errors.js';
+import { logger } from '../logger.js';
+import {
+  ProviderLlmError,
+  isAbortLike,
+  isTimeoutLike,
+  kindFromStatus,
+  retryAfterFromError,
+  type LlmErrorCode,
+} from './errors.js';
 import { safeSchemaName, toStrictJsonSchema } from './json-schema.js';
 import { modelLabel, servedModelLabel } from './labels.js';
 import {
@@ -24,25 +32,83 @@ import {
   type LlmTextEvent,
 } from './types.js';
 
-type CompatibleId = 'openai' | 'xai';
+type CompatibleId = 'openai' | 'xai' | 'groq';
 
 export interface OpenAICompatibleProviderOptions {
   id: CompatibleId;
   apiKey: string;
   model: string;
   baseURL?: string;
-  /** Optional override (tests). */
+  /**
+   * For API tiers with a tight tokens-per-minute allowance (Groq's free tier): ask the chain for
+   * the compact prompt and cap the output budget, which such tiers count against the allowance
+   * up front.
+   */
+  tightLimits?: {
+    maxOutputTokens: number;
+    /**
+     * Model for everything that is not an answer (overviews, rewrites, titles). Allowances are per
+     * model, so background work on a second model leaves the answer model's allowance alone.
+     */
+    auxModel?: string;
+  };
+  /**
+   * Other models on the same key, tried in order when the request's model is out of allowance for
+   * longer than a short wait covers. Groq's free tier has a daily token budget per model: when one
+   * model has used its day up, the next still has its own.
+   */
+  fallbackModels?: string[];
+  /** Optional overrides (tests). */
   fetch?: typeof globalThis.fetch;
+  now?: () => number;
 }
 
 type ResponsesParams = OpenAI.Responses.ResponseCreateParamsNonStreaming;
 type ResponsesResult = OpenAI.Responses.Response;
 
-const NAMES: Record<CompatibleId, string> = { openai: 'OpenAI', xai: 'Grok' };
+const NAMES: Record<CompatibleId, string> = { openai: 'OpenAI', xai: 'Grok', groq: 'Groq' };
+const DEFAULT_BASE_URLS: Record<CompatibleId, string | undefined> = {
+  openai: config.OPENAI_BASE_URL,
+  xai: config.XAI_BASE_URL,
+  groq: config.GROQ_BASE_URL,
+};
 /** Generous transport ceilings; the chain enforces the real first-token / idle / attempt timeouts. */
 const STREAM_REQUEST_TIMEOUT_MS = 10 * 60_000;
 const GENERATE_REQUEST_TIMEOUT_MS = 120_000;
 const KEEP_ALIVE: LlmTextEvent = { type: 'text', text: '' };
+/** A rate limit that takes longer than this to clear is a used-up allowance, not a burst. */
+const LONG_RATE_LIMIT_MS = 60_000;
+/** A model that hit such a limit is tried last for this long (or until the limit clears, if sooner). */
+const MODEL_REST_MAX_MS = 5 * 60_000;
+
+/** The provider said "not for a while" (or did not say when): waiting a few seconds will not help. */
+function isLongRateLimit(error: LlmError): boolean {
+  if (error.kind !== 'rate_limit' || !(error instanceof ProviderLlmError)) return false;
+  return error.retryAfterMs === null || error.retryAfterMs > LONG_RATE_LIMIT_MS;
+}
+
+function retryAfterOf(error: LlmError): number | null {
+  return error.kind === 'rate_limit' && error instanceof ProviderLlmError ? error.retryAfterMs : null;
+}
+
+/**
+ * Which failure to report when every model failed: the rate limit that clears soonest (the chain
+ * may be able to wait for it), otherwise the first failure (the model that was asked for).
+ */
+export function mostActionableFailure(failures: readonly LlmError[]): LlmError {
+  let best: LlmError | null = null;
+  let bestWait = Number.POSITIVE_INFINITY;
+  for (const failure of failures) {
+    const wait = retryAfterOf(failure);
+    if (wait !== null && wait < bestWait) {
+      best = failure;
+      bestWait = wait;
+    }
+  }
+  const first = failures[0];
+  if (!first) throw new Error('mostActionableFailure needs at least one failure');
+  return best ?? first;
+}
 
 /**
  * Request body for the Responses API (shared by OpenAI and xAI). No temperature: reasoning models
@@ -50,16 +116,17 @@ const KEEP_ALIVE: LlmTextEvent = { type: 'text', text: '' };
  * stored-responses feature.
  */
 export function buildResponsesParams(
-  opts: Pick<OpenAICompatibleProviderOptions, 'model'>,
+  opts: Pick<OpenAICompatibleProviderOptions, 'model' | 'tightLimits'>,
   req: LlmRequest,
 ): ResponsesParams {
   const input = req.messages
     .filter((m) => m.content.trim() !== '')
     .map((m) => ({ role: m.role, content: m.content }));
+  const budget = opts.tightLimits ? Math.min(req.maxTokens, opts.tightLimits.maxOutputTokens) : req.maxTokens;
   const params: ResponsesParams = {
     model: opts.model,
     input,
-    max_output_tokens: Math.max(16, Math.floor(req.maxTokens)),
+    max_output_tokens: Math.max(16, Math.floor(budget)),
     store: false,
   };
   if (req.system.trim()) params.instructions = req.system;
@@ -104,7 +171,11 @@ export function mapOpenAIError(err: unknown, providerId: CompatibleId, signal?: 
   const name = NAMES[providerId];
   const status = httpStatus(err);
   const make = (message: string, kind: LlmErrorKind, code?: LlmErrorCode): LlmError =>
-    new ProviderLlmError(message, kind, providerId, { status, code });
+    new ProviderLlmError(message, kind, providerId, {
+      status,
+      code,
+      retryAfterMs: kind === 'rate_limit' ? retryAfterFromError(err) : null,
+    });
 
   if (signal?.aborted || err instanceof APIUserAbortError || isAbortLike(err)) {
     return make(`The request to ${name} was cancelled.`, 'aborted');
@@ -203,7 +274,7 @@ export function createOpenAICompatibleProvider(opts: OpenAICompatibleProviderOpt
   const id = opts.id;
   const name = NAMES[id];
   const model = opts.model.trim();
-  const baseURL = opts.baseURL ?? (id === 'xai' ? config.XAI_BASE_URL : config.OPENAI_BASE_URL);
+  const baseURL = opts.baseURL ?? DEFAULT_BASE_URLS[id];
   let client: OpenAI | null = null;
   const getClient = (): OpenAI => {
     client ??= new OpenAI({
@@ -224,6 +295,44 @@ export function createOpenAICompatibleProvider(opts: OpenAICompatibleProviderOpt
   const fail = (kind: LlmErrorKind, message: string, code?: LlmErrorCode): LlmError =>
     new ProviderLlmError(message, kind, id, { code });
 
+  const auxModel = opts.tightLimits?.auxModel?.trim();
+  const modelFor = (req: LlmRequest): string => (req.purpose !== 'answer' && auxModel ? auxModel : model);
+  const fallbackModels = (opts.fallbackModels ?? []).map((m) => m.trim()).filter(Boolean);
+  const now = opts.now ?? Date.now;
+  /** Models that recently reported a used-up allowance, and until when they are tried last. */
+  const restingUntil = new Map<string, number>();
+
+  /** The models to try for this request, best first; resting models go to the back of the queue. */
+  function modelsFor(req: LlmRequest): string[] {
+    const first = modelFor(req);
+    if (fallbackModels.length === 0) return [first];
+    const ordered = [...new Set([first, ...fallbackModels, model])];
+    const at = now();
+    const resting = (m: string): boolean => (restingUntil.get(m) ?? 0) > at;
+    return [...ordered.filter((m) => !resting(m)), ...ordered.filter(resting)];
+  }
+
+  /**
+   * Runs `attempt` with the request's model. When that model is out of allowance for a long time,
+   * the next model gets the same request; any other failure is final. Nothing has been streamed
+   * at this point (a 429 arrives instead of a response), so switching models is invisible.
+   */
+  async function withModelFallback<T>(req: LlmRequest, attempt: (useModel: string) => Promise<T>): Promise<T> {
+    const failures: LlmError[] = [];
+    for (const candidate of modelsFor(req)) {
+      try {
+        return await attempt(candidate);
+      } catch (err) {
+        const error = mapOpenAIError(err, id, req.signal);
+        failures.push(error);
+        if (!isLongRateLimit(error)) break;
+        restingUntil.set(candidate, now() + Math.min(retryAfterOf(error) ?? MODEL_REST_MAX_MS, MODEL_REST_MAX_MS));
+        logger.info({ provider: id, model: candidate, purpose: req.purpose }, 'model is out of allowance; trying the next model');
+      }
+    }
+    throw mostActionableFailure(failures);
+  }
+
   /** Throws for the ways a "successful" HTTP exchange can still be a failure. */
   function assertUsable(response: ResponsesResult): void {
     if (response.status === 'failed' || response.error) {
@@ -237,12 +346,16 @@ export function createOpenAICompatibleProvider(opts: OpenAICompatibleProviderOpt
 
   async function* stream(req: LlmRequest): AsyncGenerator<LlmTextEvent, LlmStreamSummary> {
     let final: ResponsesResult | null = null;
+    let used = model;
     try {
       // Streaming requests are not retried: the chain falls back to the next provider instead.
-      const events = await getClient().responses.create(
-        { ...buildResponsesParams({ model }, req), stream: true },
-        { signal: req.signal ?? null, maxRetries: 0 },
-      );
+      const events = await withModelFallback(req, (useModel) => {
+        used = useModel;
+        return getClient().responses.create(
+          { ...buildResponsesParams({ model: useModel, tightLimits: opts.tightLimits }, req), stream: true },
+          { signal: req.signal ?? null, maxRetries: 0 },
+        );
+      });
       for await (const event of events) {
         switch (event.type) {
           case 'response.output_text.delta':
@@ -273,21 +386,27 @@ export function createOpenAICompatibleProvider(opts: OpenAICompatibleProviderOpt
       throw fail('network', `The connection to ${name} closed before the answer finished.`);
     }
     assertUsable(final);
-    return { model: final.model || model, stopReason: stopReasonOf(final) };
+    return { model: final.model || used, stopReason: stopReasonOf(final) };
   }
 
   async function generate(req: LlmRequest): Promise<LlmResult> {
     let response: ResponsesResult;
+    let used = model;
     try {
-      response = await getClient().responses.create(
-        { ...buildResponsesParams({ model }, req), stream: false },
-        { signal: req.signal ?? null, maxRetries: 2, timeout: GENERATE_REQUEST_TIMEOUT_MS },
-      );
+      response = await withModelFallback(req, (useModel) => {
+        used = useModel;
+        return getClient().responses.create(
+          { ...buildResponsesParams({ model: useModel, tightLimits: opts.tightLimits }, req), stream: false },
+          // On a tight tier a 429 is routine and the chain decides how long to wait; the SDK would
+          // sleep through the retry-after on its own and run into the chain's deadline.
+          { signal: req.signal ?? null, maxRetries: opts.tightLimits ? 0 : 2, timeout: GENERATE_REQUEST_TIMEOUT_MS },
+        );
+      });
     } catch (err) {
       throw mapOpenAIError(err, id, req.signal);
     }
     assertUsable(response);
-    const served = response.model || model;
+    const served = response.model || used;
     return {
       providerId: id,
       label: servedModelLabel(id, model, served),
@@ -302,6 +421,7 @@ export function createOpenAICompatibleProvider(opts: OpenAICompatibleProviderOpt
     label: modelLabel(id, model),
     model,
     isLocal: false,
+    prefersCompactPrompt: Boolean(opts.tightLimits),
     isAvailable: () =>
       Promise.resolve(
         opts.apiKey.trim()
