@@ -1,0 +1,18 @@
+{
+  "name": "@docschat/shared",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Types-only API contract shared by @docschat/api and @docschat/web. Must never contain runtime values.",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "tsc --noEmit -p tsconfig.json"
+  }
+}

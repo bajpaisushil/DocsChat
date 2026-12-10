@@ -1,0 +1,38 @@
+{
+  "name": "docschat",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Chat with your documents — private, cited, version-aware RAG.",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n api,worker,web -c blue,magenta,green \"npm run dev -w @docschat/api\" \"npm run dev:worker -w @docschat/api\" \"npm run dev -w @docschat/web\"",
+    "build": "npm run build -w @docschat/api && npm run build -w @docschat/web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "test": "npm run test -w @docschat/api",
+    "e2e": "npm run e2e -w @docschat/web",
+    "fixtures": "tsx scripts/fixtures/make-fixtures.ts",
+    "eval": "tsx scripts/eval/run-eval.ts",
+    "db:test:up": "docker run -d --rm --name docschat-test-db -e POSTGRES_PASSWORD=postgres -p 5433:5432 -v \"$PWD/docker/postgres/init:/docker-entrypoint-initdb.d:ro\" pgvector/pgvector:pg17",
+    "db:test:down": "docker stop docschat-test-db"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "prettier": "^3.10.2",
+    "tsx": "^4.23.15",
+    "typescript": "5.9.3"
+  },
+  "allowScripts": {
+    "onnxruntime-node": false,
+    "tesseract.js": false,
+    "protobufjs": false,
+    "esbuild@0.28.2": true
+  }
+}
