@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { LogoMark } from "@/components/ui/logo";
 import { TypingDots } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
+import { useBrowserRewrite } from "@/lib/browser-rewrite";
 import type { ChatTurn } from "@/lib/chat-store";
 import { healPartialMarkdown, trimPartialMarker } from "@/lib/citations";
 import { CHAT_STAGE_LABELS, pageRange } from "@/lib/format";
@@ -123,6 +124,51 @@ function CopyButton({ message }: { message: MessageDTO }) {
   );
 }
 
+/** The model in the user's browser writing a passages-only answer itself, then the server's check. */
+function BrowserRewritePanel({
+  messageId,
+  citations,
+  onOpenCitation,
+}: {
+  messageId: string;
+  citations: CitationDTO[];
+  onOpenCitation: (citation: CitationDTO) => void;
+}) {
+  const rewrite = useBrowserRewrite(messageId);
+  if (!rewrite || rewrite.phase === "kept") return null;
+  return (
+    <div className="rounded-2xl border border-brand-200/70 bg-brand-50/60 px-4 py-3.5">
+      <p className="flex items-center gap-2 text-sm font-medium text-ink-600" role="status">
+        <TypingDots className="text-brand-500" />
+        {rewrite.phase === "checking"
+          ? "Checking it against your documents…"
+          : "Writing an answer with the model in your browser…"}
+      </p>
+      {rewrite.text ? (
+        <div className="mt-3">
+          <AnswerMarkdown
+            text={healPartialMarkdown(trimPartialMarker(rewrite.text))}
+            citations={citations}
+            onOpenCitation={onOpenCitation}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Why the passages stayed after the model in the browser tried to write the answer. */
+function BrowserRewriteNote({ messageId }: { messageId: string }) {
+  const rewrite = useBrowserRewrite(messageId);
+  if (!rewrite || rewrite.phase !== "kept" || !rewrite.note) return null;
+  return (
+    <p className="flex items-start gap-1.5 pl-1 text-xs leading-relaxed text-ink-500">
+      <Info className="mt-px size-3.5 shrink-0 text-ink-400" aria-hidden />
+      {rewrite.note}
+    </p>
+  );
+}
+
 export function Tombstone() {
   return (
     <AssistantShell tone="muted">
@@ -191,6 +237,13 @@ export function AssistantMessage({
     <AssistantShell
       below={
         <>
+          {message.answerStatus === "passages_only" ? (
+            <BrowserRewritePanel
+              messageId={message.id}
+              citations={message.citations}
+              onOpenCitation={onOpenCitation}
+            />
+          ) : null}
           <SourceCards citations={message.citations} onOpen={onOpenCitation} />
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pl-1">
             {message.answerStatus === "partial" && verification && verification.flagged.length > 0 ? (
@@ -220,6 +273,7 @@ export function AssistantMessage({
               {message.fallbackReason}
             </p>
           ) : null}
+          {message.answerStatus === "passages_only" ? <BrowserRewriteNote messageId={message.id} /> : null}
           {outdated.length > 0 ? (
             <div className="flex flex-col gap-3 rounded-2xl border border-amber-200/80 bg-amber-50/80 p-3.5 sm:flex-row sm:items-center">
               <p className="flex flex-1 items-start gap-2 text-[13px] leading-relaxed text-amber-900">

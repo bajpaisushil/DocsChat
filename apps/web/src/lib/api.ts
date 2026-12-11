@@ -2,6 +2,9 @@ import type {
   AiSettingsDTO,
   ApiErrorBody,
   ApiErrorCode,
+  BrowserAnswerRequest,
+  BrowserAnswerResponse,
+  BrowserPromptDTO,
   CloudProviderId,
   CompleteUploadResponse,
   ConversationDetailDTO,
@@ -210,6 +213,15 @@ export const api = {
       request<ConversationDTO>(`/api/conversations/${enc(id)}`, { method: "PATCH", body }),
     remove: (id: string) => request<void>(`/api/conversations/${enc(id)}`, { method: "DELETE" }),
     messagesUrl: (id: string) => `/api/conversations/${enc(id)}/messages`,
+    /** What the model in the user's browser needs to write a passages-only answer itself. */
+    browserPrompt: (id: string, messageId: string, signal?: AbortSignal) =>
+      request<BrowserPromptDTO>(`/api/conversations/${enc(id)}/messages/${enc(messageId)}/browser-prompt`, { signal }),
+    /** Hands that answer to the server, which checks it before it replaces the passages. */
+    browserAnswer: (id: string, messageId: string, body: BrowserAnswerRequest) =>
+      request<BrowserAnswerResponse>(`/api/conversations/${enc(id)}/messages/${enc(messageId)}/browser-answer`, {
+        method: "POST",
+        body,
+      }),
   },
   system: {
     status: (signal?: AbortSignal) => request<SystemStatusDTO>("/api/system/status", { signal }),

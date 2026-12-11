@@ -24,6 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api, errorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { useMe, useSystemStatus, useUpdateMe } from "@/lib/queries";
+import { BrowserModelCard } from "./browser-model";
 import { AdvancedKeys } from "./byok";
 import { EngineCard, LocalModelCard, PrivacyCard } from "./engine";
 import { SearchSettings } from "./search-settings";
@@ -62,6 +63,7 @@ export function SettingsView() {
           <>
             <EngineCard status={status.data} />
             <LocalModelCard status={status.data} />
+            <BrowserModelCard />
           </>
         )}
 

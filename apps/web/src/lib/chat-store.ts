@@ -12,6 +12,7 @@ import type {
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { api, ApiError, isApiError } from "./api";
+import { maybeRewriteInBrowser } from "./browser-rewrite";
 import { isChatStreamEvent, postSse } from "./sse";
 
 /**
@@ -170,6 +171,8 @@ function applyEvent(client: QueryClient, conversationId: string, event: ChatStre
       remove(conversationId);
       void client.invalidateQueries({ queryKey: ["conversations"] });
       void client.invalidateQueries({ queryKey: ["conversation", conversationId] });
+      // No AI model answered: the one installed in this browser (if any) writes it from the passages.
+      maybeRewriteInBrowser(client, event.message);
       return;
     }
     case "error":

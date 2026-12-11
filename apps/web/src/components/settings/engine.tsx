@@ -260,8 +260,8 @@ export function PrivacyCard({ user, status }: { user: UserDTO; status: SystemSta
           </label>
           <p id="privacy-help" className="mt-1 text-sm leading-relaxed text-ink-500">
             {noLocalModelHere
-              ? "Never send document text to cloud AI. Answers then show the most relevant passages from your documents, quoted as they are."
-              : "Never send document text to cloud AI. Answers come from the local model on this server, or as passages only."}
+              ? "Never send document text to cloud AI. Answers are then written by the model in your browser, if you installed one, or shown as the most relevant passages from your documents."
+              : "Never send document text to cloud AI. Answers come from the local model on this server or the model in your browser, or as passages only."}
           </p>
           {localOnly && !hasLocalModel && !noLocalModelHere ? (
             <p className="mt-2.5 rounded-xl bg-amber-50/80 px-3 py-2 text-[13px] text-amber-900">

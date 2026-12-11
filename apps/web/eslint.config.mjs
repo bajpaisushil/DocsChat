@@ -12,7 +12,14 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Vendored, minified copy of transformers.js (see scripts/copy-browser-llm.mjs).
+    "public/browser-llm/transformers.min.js",
   ]),
+  {
+    // The in-browser model's worker is a plain module worker, served as it is.
+    files: ["public/browser-llm/worker.js"],
+    languageOptions: { globals: { self: "readonly" } },
+  },
 ]);
 
 export default eslintConfig;
