@@ -4,7 +4,7 @@ import type { ConversationDetailDTO, MessageDTO } from "@docschat/shared";
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { api, isApiError } from "./api";
-import { BROWSER_MODEL_LABEL, generateInBrowser, isBrowserModelActive } from "./browser-llm";
+import { BROWSER_MODEL_LABEL, BrowserModelMissingError, generateInBrowser, isBrowserModelActive } from "./browser-llm";
 
 /**
  * When the server could only return "passages only" (no AI model answered), the model installed in
@@ -29,6 +29,8 @@ const NOTE_NOT_ACCEPTED =
   "The model in your browser wrote an answer, but it couldn't be confirmed against your documents, so the passages are shown instead.";
 const NOTE_EMPTY = "The model in your browser didn't write an answer, so the passages are shown instead.";
 const NOTE_TOO_SLOW = "The model in your browser took too long, so the passages are shown instead.";
+const NOTE_MISSING =
+  "The model is no longer stored in this browser, so the passages are shown instead. You can install it again in Settings.";
 const NOTE_FAILED = "The model in your browser couldn't write an answer this time, so the passages are shown instead.";
 
 const rewrites = new Map<string, BrowserRewrite>();
@@ -73,6 +75,7 @@ export function maybeRewriteInBrowser(client: QueryClient, message: MessageDTO) 
 
 function noteFor(error: unknown, timedOut: boolean): string {
   if (timedOut) return NOTE_TOO_SLOW;
+  if (error instanceof BrowserModelMissingError) return NOTE_MISSING;
   // The answer changed or went away meanwhile (asked again, document deleted): nothing to explain.
   if (isApiError(error) && error.status >= 400 && error.status < 500 && error.message) return error.message;
   return NOTE_FAILED;

@@ -42,3 +42,4 @@ next-env.d.ts
 
 # in-browser model: library copied from node_modules by scripts/copy-browser-llm.mjs
 /public/browser-llm/transformers.min.js
+/public/browser-llm/ort-wasm-*

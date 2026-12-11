@@ -128,9 +128,11 @@ E2E_BASE_URL=https://docschat-web.vercel.app npm run e2e
 - **Groq's free tier.** About 40 answers a day per model before the app moves to the next model, and
   quoted passages after that (or the browser model's answer, for users who installed it). A paid key
   removes this.
-- **The browser model depends on two other hosts.** Its weights (about 0.5 GB) come from the Hugging Face
-  hub and its WebAssembly runtime from the jsDelivr CDN, once, and are then kept in the browser's cache.
-  If either is unreachable, the install fails with a message and answers stay as quoted passages.
+- **The browser model depends on one other host.** Its weights (about 0.5 GB) come from the Hugging Face
+  hub, once, and are then kept in the browser's cache. If the hub is unreachable, the install fails with a
+  message and answers stay as quoted passages. The library and its WebAssembly runtime are served by the
+  web app itself: `scripts/copy-browser-llm.mjs` copies them into `public/browser-llm` before every build.
+  They first came from a public CDN, and one slow answer from it was enough to fail an install.
 - **The database is small.** Uploaded files live in Postgres, and the free database tier has little
   storage. That is the reason for the 20 MB upload limit.
 - **No scheduled clean-up.** The Docker worker removes abandoned uploads and expired sessions every ten

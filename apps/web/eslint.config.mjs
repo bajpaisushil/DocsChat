@@ -12,8 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
-    // Vendored, minified copy of transformers.js (see scripts/copy-browser-llm.mjs).
+    // Vendored, minified copies of transformers.js and its WebAssembly runtime (see scripts/copy-browser-llm.mjs).
     "public/browser-llm/transformers.min.js",
+    "public/browser-llm/ort-wasm-*",
   ]),
   {
     // The in-browser model's worker is a plain module worker, served as it is.

@@ -14,3 +14,6 @@
 .vercel
 **/.vercel
 *.log
+# Copied from node_modules by the web build itself (apps/web/scripts/copy-browser-llm.mjs).
+apps/web/public/browser-llm/transformers.min.js
+apps/web/public/browser-llm/ort-wasm-*

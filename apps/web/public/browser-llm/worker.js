@@ -56,6 +56,8 @@ async function load({ model, device, dtype }) {
     return;
   }
   library ??= await import("./transformers.min.js");
+  // The WebAssembly runtime sits next to this file (scripts/copy-browser-llm.mjs), not on a CDN.
+  library.env.backends.onnx.wasm.wasmPaths = new URL("./", self.location.href).href;
 
   const files = new Map();
   let lastSent = 0;

@@ -377,6 +377,13 @@ copy of the model, none of the answers passed the new check (two runs also ran o
 measure it. The feature stays because it is optional and off by default, and because the worst it can now
 do is leave the passages where they were.
 
+Running it inside the real app, not only on a test page, found two more things. The first install
+stopped with "The download was interrupted": the model's WebAssembly runtime was being fetched from a
+public CDN, and that request timed out. The runtime is now copied into the web app at build time and
+served from the same site. And in a private window the browser lets the 0.5 GB download through and then
+refuses to store it, so the model was "installed" until the next reload. The install now checks that the
+files are really there and says so when they are not.
+
 ### Smaller ones
 
 - **Grok or Groq.** I wrote "also allow grok", and Claude built a provider for xAI's Grok. The key I had

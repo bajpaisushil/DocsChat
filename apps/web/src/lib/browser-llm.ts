@@ -371,6 +371,12 @@ async function downloadAndLoad(target: Target): Promise<void> {
   });
 }
 
+const NOT_STORED_MESSAGE =
+  "This browser couldn't keep the model (about 0.5 GB). That usually means a private window, or too little free disk space.";
+
+/** The model's files are not (or no longer) in this browser, so it cannot answer until it is installed again. */
+export class BrowserModelMissingError extends Error {}
+
 /** Downloads the model into this browser and loads it. Resolves to true once it is ready. */
 export async function installBrowserModel(): Promise<boolean> {
   await ensureChecked();
@@ -399,6 +405,14 @@ export async function installBrowserModel(): Promise<boolean> {
   } catch (error) {
     stopWorker(new Error("The model could not be loaded."));
     set({ state: { status: "error", message: friendlyLoadError(error) }, device: target.device });
+    return false;
+  }
+
+  // The model runs in this tab now, but "installed" means it is still here after a reload. A private
+  // window lets the download through and then refuses to store it.
+  if (!(await weightsCached(target.dtype))) {
+    stopWorker(new Error("The model could not be stored."));
+    set({ state: { status: "error", message: NOT_STORED_MESSAGE }, device: target.device });
     return false;
   }
 
@@ -466,14 +480,14 @@ async function runGeneration({ system, prompt, maxNewTokens, onText, signal }: B
   await ensureChecked();
   const saved = readPersisted();
   if (!saved.installed || !saved.device || !saved.dtype) {
-    throw new Error("The model isn't installed in this browser.");
+    throw new BrowserModelMissingError("The model isn't installed in this browser.");
   }
   const target: Target = { device: saved.device, dtype: saved.dtype };
   // Never start a large download behind the user's back: the files must already be here.
   if (!sameTarget(loaded, target) && !(await weightsCached(target.dtype))) {
     writePersisted({ ...saved, installed: false });
     checking = check();
-    throw new Error("The model is no longer stored in this browser. Install it again in Settings.");
+    throw new BrowserModelMissingError("The model is no longer stored in this browser. Install it again in Settings.");
   }
   await loadInWorker(target);
   if (signal?.aborted) throw abortError();

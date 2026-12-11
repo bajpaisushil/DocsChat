@@ -204,7 +204,8 @@ A caution if you run it yourself on a free Groq key: one run uses about half of 
 
 Besides the evaluation there are 909 API tests, more than 100 of them integration tests that run against
 a real Postgres (row-level security, uploads, ingestion, chat, the browser model's answers, search
-settings, deletion), and a Playwright
+settings, deletion), an opt-in browser test that installs the real model in the browser and asks a
+question ([browser-model.spec.ts](apps/web/e2e/browser-model.spec.ts)), and a Playwright
 journey through the UI ([apps/web/e2e](apps/web/e2e/journey.spec.ts)): sign up, upload, ask, open a
 source, replace the file with a newer version, change the search settings and split the document again,
 delete it, delete the account. A second browser test uploads a one-page file and checks that the source

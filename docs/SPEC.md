@@ -204,7 +204,8 @@ from its passages.
    passage tokens (400 per passage), sources delimited and escaped exactly as in §5, markers as stored.
 2. The browser runs the model in a Web Worker (transformers.js, `onnx-community/Qwen2.5-0.5B-Instruct`; WebGPU with
    `q4f16` weights when the graphics chip supports it, otherwise WebAssembly with `q8` weights; about 0.5 GB,
-   downloaded once from the Hugging Face hub and kept in the browser's cache) and sends the text to
+   downloaded once from the Hugging Face hub and kept in the browser's cache; transformers.js and its WebAssembly
+   runtime are served from `/browser-llm/` on the web app's own origin, copied there before each build) and sends the text to
    `POST …/browser-answer`.
 3. The server treats that text as untrusted and verifies it like any answer (§6), then applies a stricter rule
    because the model is tiny. It is stored (`provider='browser'`, `model` = the label the browser sent,

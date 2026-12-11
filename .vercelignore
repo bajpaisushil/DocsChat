@@ -21,3 +21,8 @@ playwright-report
 test-results
 *.log
 *.tsbuildinfo
+
+# Copied from node_modules before every build (apps/web/scripts/copy-browser-llm.mjs): about 85 MB
+# that Vercel's own build creates again.
+apps/web/public/browser-llm/transformers.min.js
+apps/web/public/browser-llm/ort-wasm-*
