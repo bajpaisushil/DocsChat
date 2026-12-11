@@ -1,0 +1,23 @@
+# Read by `vercel deploy` when it runs from the repo root (both projects; do not add a second
+# .vercelignore under apps/api or apps/web, it would replace this one for that project).
+#
+# The Vercel CLI does not read .gitignore. Without this file it uploads the root .env, the
+# downloaded model weights (.models) and the local encryption key (.data) with the source.
+# This is an allowlist: everything at the repo root is skipped unless it is named below.
+/*
+!/apps
+!/packages
+!/package.json
+!/package-lock.json
+!/tsconfig.base.json
+
+# Inside the allowed folders: secrets, build output and test artefacts.
+.env
+.env.*
+dist
+.next
+coverage
+playwright-report
+test-results
+*.log
+*.tsbuildinfo

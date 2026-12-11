@@ -70,14 +70,24 @@ export async function retryJob(jobId: string, workerId: string, delayMs: number,
   );
 }
 
-/** Give a job back untouched (graceful shutdown): the interrupted attempt does not count. */
-export async function releaseJob(jobId: string, workerId: string): Promise<void> {
+/**
+ * Give a job back for another run. A worker that is shutting down did nothing wrong, so by default
+ * the interrupted attempt does not count. A serverless deadline is different (`refundAttempt:
+ * false`): there the attempt stands, or a file that never fits in one invocation would be picked
+ * up again forever.
+ */
+export async function releaseJob(
+  jobId: string,
+  workerId: string,
+  opts: { refundAttempt: boolean } = { refundAttempt: true },
+): Promise<void> {
   await systemDb.query(
     `UPDATE jobs
-        SET status = 'queued', locked_by = NULL, heartbeat_at = NULL, attempts = GREATEST(attempts - 1, 0),
+        SET status = 'queued', locked_by = NULL, heartbeat_at = NULL,
+            attempts = CASE WHEN $3::boolean THEN GREATEST(attempts - 1, 0) ELSE attempts END,
             run_after = now(), updated_at = now()
       WHERE id = $1 AND locked_by = $2`,
-    [jobId, workerId],
+    [jobId, workerId, opts.refundAttempt],
   );
 }
 

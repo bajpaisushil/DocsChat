@@ -37,3 +37,6 @@ npm-debug.log*
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Vercel CLI link folder
+.vercel/

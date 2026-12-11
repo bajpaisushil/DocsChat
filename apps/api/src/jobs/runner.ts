@@ -6,7 +6,7 @@ import { deleteExpiredSessions } from '../auth/sessions.js';
 import type { PipelineDeps } from '../deps-types.js';
 import { runIngestion } from '../ingest/pipeline.js';
 import { logger as rootLogger, type Logger } from '../logger.js';
-import { decideFailure, describeError } from './errors.js';
+import { OUT_OF_TIME_MESSAGE, decideFailure, describeError } from './errors.js';
 import {
   HEARTBEAT_INTERVAL_MS,
   claimJob,
@@ -31,6 +31,12 @@ export interface RunOneOptions {
   workerId: string;
   /** Abort = stop after the current batch and hand the job back (shutdown / deadline). */
   stopSignal?: AbortSignal;
+  /**
+   * Serverless: a stop is the invocation deadline, not a shutdown, so the interrupted attempt
+   * counts and the last one fails the job. Otherwise a file that cannot be processed inside one
+   * invocation would be started again for as long as someone keeps the documents page open.
+   */
+  interruptionCounts?: boolean;
   log?: Logger;
 }
 
@@ -67,8 +73,14 @@ export async function runOneJob(deps: PipelineDeps, opts: RunOneOptions): Promis
       return 'processed';
     }
     if (opts.stopSignal?.aborted) {
-      await releaseJob(job.id, opts.workerId);
-      log.info(ids, 'job released for resumption');
+      if (opts.interruptionCounts && job.attempts >= job.max_attempts) {
+        await markVersionFailed(job.user_id, job.version_id, OUT_OF_TIME_MESSAGE);
+        await failJob(job.id, opts.workerId, 'out of time on every attempt');
+        log.warn(ids, 'ingestion ran out of time on its last attempt');
+      } else {
+        await releaseJob(job.id, opts.workerId, { refundAttempt: !opts.interruptionCounts });
+        log.info(ids, 'job released for resumption');
+      }
       return 'processed';
     }
     const decision = decideFailure(err, job.attempts, job.max_attempts);
@@ -188,7 +200,7 @@ export function createJobRunner(deps: PipelineDeps, opts: JobRunnerOptions = {})
     try {
       await beforeDrain();
       while (!stop.signal.aborted) {
-        const result = await runOne(deps, { workerId, stopSignal: stop.signal, log });
+        const result = await runOne(deps, { workerId, stopSignal: stop.signal, interruptionCounts: true, log });
         if (result === 'idle') break;
       }
     } finally {

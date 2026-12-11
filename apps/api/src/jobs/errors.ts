@@ -17,6 +17,9 @@ export class IngestionInterrupted extends Error {
 }
 
 export const GENERIC_FAILURE_MESSAGE = 'Something went wrong while processing this file. Try again.';
+/** Serverless only: every attempt hit the invocation deadline before the file was processed. */
+export const OUT_OF_TIME_MESSAGE =
+  'This file takes longer to process than this server allows. Try a smaller file, or split it into parts.';
 
 export type FailureDecision =
   | { action: 'fail'; userMessage: string }

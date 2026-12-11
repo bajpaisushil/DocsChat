@@ -1,6 +1,7 @@
 import type { Server } from 'node:http';
 import { attachDatabasePool } from '@vercel/functions';
-import express, { type Express } from 'express';
+import type { ApiErrorBody } from '@docschat/shared';
+import express, { type ErrorRequestHandler, type Express } from 'express';
 import { createApp } from './app.js';
 import { config } from './config.js';
 import { migrate } from './db/migrate.js';
@@ -34,6 +35,18 @@ function serverlessEntry(inner: Express): Express {
     );
   });
   outer.use(inner);
+  // Errors from the migration gate above never reach the inner app's JSON error handler.
+  const startupError: ErrorRequestHandler = (err: unknown, _req, res, _next) => {
+    logger.error({ err: err instanceof Error ? err.message : 'unknown' }, 'request failed before reaching the app');
+    const body: ApiErrorBody = {
+      error: {
+        code: 'unavailable',
+        message: 'The service is starting up or the database is unavailable. Please try again in a moment.',
+      },
+    };
+    res.status(503).json(body);
+  };
+  outer.use(startupError);
   return outer;
 }
 

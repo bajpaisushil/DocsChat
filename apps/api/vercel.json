@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "express",
+  "installCommand": "ONNXRUNTIME_NODE_INSTALL=skip npm install --include-workspace-root",
+  "buildCommand": "npm run build && node dist/ml/prefetch.js && ALLOW_REMOTE_MODELS=true node --input-type=module -e \"const o=await import('./dist/ingest/ocr.js');await o.prefetchOcrData();process.exit(0)\"",
+  "fluid": true,
+  "regions": [
+    "sin1"
+  ],
+  "functions": {
+    "index.js": {
+      "maxDuration": 300,
+      "includeFiles": "../../{.models/**,node_modules/{tesseract.js-core/*.wasm,pdfjs-dist/{cmaps,standard_fonts,wasm}/**}}",
+      "excludeFiles": "{.env*,.data/**,node_modules/{onnxruntime-node/bin/napi-v6/{darwin,win32,linux/arm64}/**,onnxruntime-node/bin/**/libonnxruntime_providers_{cuda,tensorrt}.so,pdfjs-dist/**/*.map}}"
+    }
+  }
+}

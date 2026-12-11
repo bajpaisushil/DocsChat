@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { CompleteUploadResponse, DocumentDTO, DocumentDetailDTO } from '@docschat/shared';
 import { withTenant } from '../../src/db/pool.js';
+import { OUT_OF_TIME_MESSAGE } from '../../src/jobs/errors.js';
 import { runOneJob } from '../../src/jobs/runner.js';
 import { closeDatabase, countRows, resetDatabase, systemDb } from './helpers/db.js';
 import { fakeEmbedder, fakeIngest } from './helpers/fakes.js';
@@ -227,6 +228,30 @@ describe('ingestion through the job runner', () => {
     await drainJobs(resumeDeps);
     expect(embedder.batches.slice(batchesBefore)).toEqual([8]);
     expect(await versionRow(versionId)).toMatchObject({ status: 'ready', chunk_count: 40 });
+  });
+
+  it('on a serverless deadline the interrupted attempt counts, and the last one fails the file with a reason', async () => {
+    const res = await uploadFile(agent, 'never-fits.txt', manual('slow'));
+    const versionId = res.created.uploadId;
+    const jobState = async () =>
+      (
+        await systemDb.query<{ status: string; attempts: number }>('SELECT status, attempts FROM jobs WHERE version_id = $1', [
+          versionId,
+        ])
+      ).rows[0];
+    // The invocation is out of time before the file gets anywhere, every time.
+    const outOfTime = AbortSignal.abort();
+
+    await runOneJob(deps, { workerId: 'fn-1', stopSignal: outOfTime, interruptionCounts: true });
+    expect(await jobState()).toEqual({ status: 'queued', attempts: 1 });
+    await runOneJob(deps, { workerId: 'fn-2', stopSignal: outOfTime, interruptionCounts: true });
+    expect(await jobState()).toEqual({ status: 'queued', attempts: 2 });
+    await runOneJob(deps, { workerId: 'fn-3', stopSignal: outOfTime, interruptionCounts: true });
+
+    expect(await jobState()).toEqual({ status: 'failed', attempts: 3 });
+    expect(await versionRow(versionId)).toMatchObject({ status: 'failed', error: OUT_OF_TIME_MESSAGE });
+    // Nothing is left to pick up, so an open documents page cannot start it again.
+    expect(await runOneJob(deps, { workerId: 'fn-4', stopSignal: outOfTime, interruptionCounts: true })).toBe('idle');
   });
 
   it('re-queues a stale running job (crashed worker) and finishes it', async () => {
