@@ -188,16 +188,19 @@ through the app: a 15-page research paper with dense results tables and the IRS'
 eight answerable questions right, refused the two unanswerable ones, missed two, and gave one wrong figure
 with a "verified" badge. The cause was the page layout. The guide is set in three and four columns, the
 parser only knew two, and it had read most pages as tables with the columns mixed row by row. After
-teaching it those layouts, six of the eight are right (one of them, the filing deadline, gives the right
-day with next year's date as its example) and the two unanswerable ones are still refused.
+teaching it those layouts the $1,350 is gone, the child tax credit that was "not in your documents" is
+answered from the right page, and the two unanswerable questions are still refused. The count of fully
+right answers is still five of eight, though, and the other three are worth spelling out.
 
-The other two are worth spelling out. One is a safe miss: a parameter count in a results table whose
-header row the parser loses is answered "not in your documents". The other is the question that was wrong
-before, and it is still not right. I asked for the extra standard deduction at 65. The guide gives it in a
-worksheet that says "born before January 2, 1961", the search did not connect that with "65", and the
-answer quotes a neighbouring rule instead, the new $6,000 deduction for seniors. Every figure in it is in
-the passage it cites, so it is marked "verified". That is the limit of the check (risk 2 below), and it is
-the kind of case I would add to the evaluation set next. The full story is in
+One is a safe miss: a parameter count in a results table whose header row the parser loses is answered
+"not in your documents". One is the filing deadline. The guide says April 15, 2026 in several places, but
+the search ranks a passage about next year's return first, so the answer is "April 15, 2027, for the 2026
+return". The last is the question that was wrong before. I asked for the extra standard deduction at 65.
+The guide gives it in a worksheet that says "born before January 2, 1961", the search did not connect that
+with "65", and the answer quotes a neighbouring rule instead, the new $6,000 deduction for seniors. Both
+of these answers are true to the passage they cite, so both are marked "verified", and neither is the
+answer to the question I asked. That is the limit of the check (risk 2 below), and these are the cases I
+would add to the evaluation set next. The full story is in
 [docs/AI_SETUP.md](docs/AI_SETUP.md#the-tax-guide-that-was-read-as-one-big-table).
 
 A caution if you run it yourself on a free Groq key: one run uses about half of a model's daily allowance.
@@ -285,8 +288,9 @@ they belong to.
    (see [Does it work?](#does-it-work)) and that layout is handled now, but the next unusual one may not
    be. The citation drawer shows the extracted passage, which is how a user would notice.
 2. **"Verified" can be over-trusted.** It means citations and figures check out, not that the sentence is
-   true or that it answers the question that was asked. In the real-PDF run above, one "verified" answer
-   quotes the rule next to the one I asked about. The wording in the UI tries to keep that honest.
+   true or that it answers the question that was asked. In the real-PDF run above, two "verified" answers
+   are true to their passage and still not the answer to my question. The wording in the UI tries to keep
+   that honest.
 3. **Prompt injection is reduced, not solved.** Document text is delimited, the model is told to ignore
    instructions in it, suspicious text is flagged and output can't render links or images. A determined
    attacker writing a document can still try to bend an answer.

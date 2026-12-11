@@ -344,19 +344,25 @@ shuffled together, and the number check passed because $1,350 really was in the 
 
 What changed: the parser now finds every gutter on a page, including on the pages that open a chapter,
 where an introduction runs across two of the three columns. A bullet in one column is no longer glued to
-a sentence in another. The same ten questions now come out six of eight right, and the child tax credit, which was "not in
-your documents" before, is answered from page 111. One of the two that are left is a miss in the safe
+a sentence in another. On the same ten questions the $1,350 is gone and the child tax credit, which was "not in your
+documents" before, is answered from page 111. The count of fully right answers is still five of eight,
+though, and I'd rather say why than round it up. One of the three that are left is a miss in the safe
 direction: a parameter count in the paper's results table, whose header row the parser loses. The run
 also showed a false alarm in the answer check ("100 000 steps", written with a thin space, was read as
 two numbers), which is fixed as well.
 
-The other one I nearly counted as fixed. The $1,350 was gone and the new answer was "verified", from a
+The second I nearly counted as fixed. The $1,350 was gone and the new answer was "verified", from a
 page that now read as clean prose. Checking it against the PDF showed it answers a different question.
 The extra standard deduction at 65 is $2,000 ($1,600 if married), in a worksheet that says "born before
 January 2, 1961". The search did not connect that with "65" and brought back the rule next to it, a new
-$6,000 deduction for seniors, and the model answered with that. Nothing in it is invented and every
-figure is in the cited passage, which is all "verified" promises. It is still the wrong answer to my
-question, and the README says so.
+$6,000 deduction for seniors, and the model answered with that.
+
+The third is the filing deadline. The guide says April 15, 2026 in several places. The search ranked a
+passage about next year's return above them, and the answer came back as "April 15, 2027, for the 2026
+return".
+
+Nothing in either answer is invented and every figure is in the cited passage, which is all "verified"
+promises. They are still not the answers to my questions, and the README says so.
 
 ### The browser model that wrote "closed" for "open"
 
