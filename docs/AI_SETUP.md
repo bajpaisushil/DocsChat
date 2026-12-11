@@ -387,8 +387,11 @@ Running it inside the real app, not only on a test page, found two more things. 
 stopped with "The download was interrupted": the model's WebAssembly runtime was being fetched from a
 public CDN, and that request timed out. The runtime is now copied into the web app at build time and
 served from the same site. And in a private window the browser lets the 0.5 GB download through and then
-refuses to store it, so the model was "installed" until the next reload. The install now checks that the
-files are really there and says so when they are not.
+refuses to store it, so the model was "installed" until the next reload. The first fix for that was too
+strict: it refused the install whenever the files could not be found afterwards, and I got that refusal
+in my own browser, where another project of mine loads the same model without complaint. The model was
+loaded and usable. So now the install succeeds and works in that tab either way, and the card says when
+the files were not kept and a reload will need a new install.
 
 ### Smaller ones
 

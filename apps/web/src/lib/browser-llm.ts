@@ -49,6 +49,11 @@ export interface BrowserModelSnapshot {
   enabled: boolean;
   /** Where the model runs (or would run) in this browser. */
   device: BrowserDevice | null;
+  /**
+   * The model is loaded in this tab but the browser did not keep its files (a private window, or
+   * little free disk space): it works until the tab is closed or reloaded.
+   */
+  thisTabOnly: boolean;
 }
 
 interface Persisted {
@@ -90,7 +95,12 @@ function writePersisted(next: Persisted) {
 
 /* ------------------------------------------------------------------ store */
 
-const SERVER_SNAPSHOT: BrowserModelSnapshot = { state: { status: "checking" }, enabled: true, device: null };
+const SERVER_SNAPSHOT: BrowserModelSnapshot = {
+  state: { status: "checking" },
+  enabled: true,
+  device: null,
+  thisTabOnly: false,
+};
 
 let snapshot: BrowserModelSnapshot = SERVER_SNAPSHOT;
 const listeners = new Set<() => void>();
@@ -161,14 +171,20 @@ async function detectTarget(): Promise<Target> {
 
 /** True when the weights for this variant are in the browser's Cache Storage. */
 async function weightsCached(dtype: BrowserDtype): Promise<boolean> {
-  try {
-    if (!(await caches.has(WEIGHTS_CACHE))) return false;
-    const cache = await caches.open(WEIGHTS_CACHE);
-    const keys = await cache.keys();
-    return keys.some((request) => request.url.includes(BROWSER_MODEL_ID) && request.url.includes(WEIGHT_FILES[dtype]));
-  } catch {
-    return false;
+  const file = WEIGHT_FILES[dtype];
+  const url = `https://huggingface.co/${BROWSER_MODEL_ID}/resolve/main/${file}`;
+  for (const name of CACHE_NAMES) {
+    try {
+      if (!(await caches.has(name))) continue;
+      const cache = await caches.open(name);
+      if (await cache.match(url)) return true;
+      const keys = await cache.keys();
+      if (keys.some((request) => request.url.includes(BROWSER_MODEL_ID) && request.url.includes(file))) return true;
+    } catch {
+      // A cache that can't be read holds nothing we can rely on.
+    }
   }
+  return false;
 }
 
 async function hasRoom(): Promise<boolean> {
@@ -197,13 +213,13 @@ async function check(): Promise<void> {
   }
   const saved = readPersisted();
   if (saved.installed && saved.device && saved.dtype && (await weightsCached(saved.dtype))) {
-    set({ state: { status: "ready" }, enabled: saved.enabled, device: saved.device });
+    set({ state: { status: "ready" }, enabled: saved.enabled, device: saved.device, thisTabOnly: false });
     return;
   }
-  // Remembered as installed, but the browser has cleared the files since.
+  // Remembered as installed, but the browser has cleared the files since (or never kept them).
   if (saved.installed) writePersisted({ ...saved, installed: false });
   const target = await detectTarget();
-  set({ state: { status: "absent" }, enabled: saved.enabled, device: target.device });
+  set({ state: { status: "absent" }, enabled: saved.enabled, device: target.device, thisTabOnly: false });
 }
 
 if (typeof window !== "undefined") {
@@ -371,9 +387,6 @@ async function downloadAndLoad(target: Target): Promise<void> {
   });
 }
 
-const NOT_STORED_MESSAGE =
-  "This browser couldn't keep the model (about 0.5 GB). That usually means a private window, or too little free disk space.";
-
 /** The model's files are not (or no longer) in this browser, so it cannot answer until it is installed again. */
 export class BrowserModelMissingError extends Error {}
 
@@ -408,16 +421,12 @@ export async function installBrowserModel(): Promise<boolean> {
     return false;
   }
 
-  // The model runs in this tab now, but "installed" means it is still here after a reload. A private
-  // window lets the download through and then refuses to store it.
-  if (!(await weightsCached(target.dtype))) {
-    stopWorker(new Error("The model could not be stored."));
-    set({ state: { status: "error", message: NOT_STORED_MESSAGE }, device: target.device });
-    return false;
-  }
-
+  // The model is loaded and can answer in this tab. Whether it is still here after a reload is up
+  // to the browser: a private window lets the download through and then refuses to keep it. That is
+  // no reason to throw the model away, only to say so.
+  const kept = await weightsCached(target.dtype);
   writePersisted({ installed: true, enabled: snapshot.enabled, device: target.device, dtype: target.dtype });
-  set({ state: { status: "ready" }, device: target.device });
+  set({ state: { status: "ready" }, device: target.device, thisTabOnly: !kept });
   return true;
 }
 
@@ -436,7 +445,7 @@ export async function removeBrowserModel(): Promise<void> {
   writePersisted({ ...readPersisted(), installed: false, device: null, dtype: null });
   if (snapshot.state.status === "unsupported") return;
   const target = await detectTarget();
-  set({ state: { status: "absent" }, device: target.device });
+  set({ state: { status: "absent" }, device: target.device, thisTabOnly: false });
 }
 
 export function setBrowserModelEnabled(enabled: boolean) {

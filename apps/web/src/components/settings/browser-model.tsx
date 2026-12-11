@@ -37,7 +37,7 @@ async function install() {
 
 /** The optional AI model that runs inside the user's own browser. */
 export function BrowserModelCard() {
-  const { state, enabled, device } = useBrowserModel();
+  const { state, enabled, device, thisTabOnly } = useBrowserModel();
   const [removing, setRemoving] = useState(false);
   const mode = modeLine(device);
 
@@ -112,6 +112,12 @@ export function BrowserModelCard() {
             <Download /> Install in this browser
           </Button>
         )}
+        {state.status === "ready" && thisTabOnly ? (
+          <p className="rounded-2xl bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900">
+            It works in this tab. This browser didn&apos;t keep the model&apos;s files, though, so after a reload you
+            would install it again. That usually means a private window or little free disk space.
+          </p>
+        ) : null}
         {mode && state.status !== "unsupported" ? <p className="text-xs text-ink-500">{mode}</p> : null}
       </CardContent>
     </Card>
