@@ -4,7 +4,8 @@
  * Implements the HTTP contract in packages/shared/src/index.ts with realistic, in-memory data:
  * documents in every state (with live processing progress), conversations, a streamed chat answer
  * (status → sources → deltas with [n] markers → final with verification), system status, AI
- * settings and a streamed local-model download.
+ * settings, search settings (with "split again" for a document) and a streamed local-model
+ * download.
  *
  *   node scripts/mock-api.mjs            # listens on :4100 (PORT to override)
  *   API_INTERNAL_URL=http://localhost:4100 npx next dev -p 3100
@@ -22,6 +23,11 @@ const SPEED = Number(process.env.MOCK_SPEED ?? 1); // >1 = faster streams and pr
 /* ------------------------------------------------------------------------------------------ */
 /* helpers                                                                                    */
 /* ------------------------------------------------------------------------------------------ */
+
+// Everything this server returns is made up. Passages and answers say so, so that a preview
+// running on it is never mistaken for the real app reading a real file.
+const SAMPLE_ANSWER_NOTE = "_Design preview: a sample answer, not taken from your documents._\n\n";
+const sampleNote = (title) => `\n\n_Sample text from the design preview, not from “${title}”._`;
 
 const now = () => new Date().toISOString();
 const ago = (ms) => new Date(Date.now() - ms).toISOString();
@@ -105,6 +111,23 @@ function openSse(res) {
 
 const startedAt = Date.now();
 
+/** Search settings as the API reports them. `step` is a hint for sliders, not a rule. */
+const RAG_DEFAULTS = { chunkTokens: 380, chunkOverlapTokens: 50, passagesPerAnswer: 6, searchDepth: 24 };
+const RAG_LIMITS = {
+  chunkTokens: { min: 150, max: 500, step: 10 },
+  chunkOverlapTokens: { min: 0, max: 200, step: 10 },
+  passagesPerAnswer: { min: 3, max: 10, step: 1 },
+  searchDepth: { min: 12, max: 40, step: 4 },
+};
+const RAG_LABELS = {
+  chunkTokens: "Passage size",
+  chunkOverlapTokens: "Overlap",
+  passagesPerAnswer: "Passages per answer",
+  searchDepth: "Search depth",
+};
+const RAG_KEYS = Object.keys(RAG_LIMITS);
+const MAX_OVERLAP_SHARE = 0.5;
+
 function version(documentId, n, filename, fileKind, sizeBytes, extra = {}) {
   return {
     id: randomUUID(),
@@ -128,6 +151,11 @@ function version(documentId, n, filename, fileKind, sizeBytes, extra = {}) {
     error: null,
     pageCount: null,
     chunkCount: null,
+    // The sizes a version was split with: known once it is ready, null for everything else.
+    chunking:
+      (extra.status ?? "ready") === "ready"
+        ? { chunkTokens: RAG_DEFAULTS.chunkTokens, chunkOverlapTokens: RAG_DEFAULTS.chunkOverlapTokens }
+        : null,
     warnings: [],
     createdAt: ago(10 * DAY),
     processedAt: ago(10 * DAY),
@@ -586,6 +614,7 @@ function seedDemo() {
     conversations,
     uploads: new Map(),
     settings: defaultSettings({ openaiKey: true }),
+    ragSettings: null,
     localModel: { activeModel: "qwen2.5:3b", installed: ["qwen2.5:3b"] },
   };
 }
@@ -651,8 +680,47 @@ function emptyAccount(user, password) {
     conversations: [],
     uploads: new Map(),
     settings: defaultSettings({ openaiKey: false }),
+    ragSettings: null,
     localModel: { activeModel: "qwen2.5:3b", installed: [] },
   };
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* search settings                                                                            */
+/* ------------------------------------------------------------------------------------------ */
+
+/** `account.ragSettings` is null while the defaults are in use. */
+const ragValues = (account) => account.ragSettings ?? RAG_DEFAULTS;
+
+function ragSettingsDTO(account) {
+  return {
+    values: { ...ragValues(account) },
+    defaults: { ...RAG_DEFAULTS },
+    limits: RAG_LIMITS,
+    maxOverlapShare: MAX_OVERLAP_SHARE,
+    customized: account.ragSettings !== null,
+  };
+}
+
+/** The first thing wrong with a PUT body as `{ field, message }`, or null when it is valid. */
+function ragSettingsProblem(body) {
+  for (const field of RAG_KEYS) {
+    const { min, max } = RAG_LIMITS[field];
+    const label = RAG_LABELS[field];
+    const value = body?.[field];
+    if (typeof value !== "number" || Number.isNaN(value)) return { field, message: `${label} must be a number` };
+    if (!Number.isInteger(value)) return { field, message: `${label} must be a whole number` };
+    if (value < min) return { field, message: `${label} must be at least ${min}` };
+    if (value > max) return { field, message: `${label} can be at most ${max}` };
+  }
+  const most = Math.floor(body.chunkTokens * MAX_OVERLAP_SHARE);
+  if (body.chunkOverlapTokens > most) {
+    return {
+      field: "chunkOverlapTokens",
+      message: `Overlap can be at most half of the passage size (${most} for a passage size of ${body.chunkTokens})`,
+    };
+  }
+  return null;
 }
 
 /** token → account */
@@ -698,7 +766,14 @@ function tick(account, doc) {
     pending.progress = 1;
     pending.processedAt = now();
     pending.pageCount = pending.pageCount ?? (pending.fileKind === "pdf" ? 6 : null);
-    pending.chunkCount = pending.chunkCount ?? 18;
+    // A version records the search settings it was split with.
+    const { chunkTokens, chunkOverlapTokens } = ragValues(account);
+    pending.chunking = { chunkTokens, chunkOverlapTokens };
+    // Splitting the same file again: smaller passages make more of them.
+    const resplit = sim.resplit?.chunkCount
+      ? Math.max(1, Math.round((sim.resplit.chunkCount * sim.resplit.chunkTokens) / chunkTokens))
+      : null;
+    pending.chunkCount = pending.chunkCount ?? resplit ?? 18;
     doc.updatedAt = now();
     doc.overview = doc.overview ?? {
       summary: `A ${pending.fileKind.toUpperCase()} document called “${doc.title}”. It covers notice periods, responsibilities and the rules that apply when the agreement ends.`,
@@ -716,7 +791,6 @@ function tick(account, doc) {
   }
   pending.progress = Math.round(t * 1000) / 1000;
   pending.stage = (STAGES.find(([, a, b]) => t >= a && t < b) ?? STAGES[0])[0];
-  void account;
 }
 
 function toDocumentDTO(doc) {
@@ -815,8 +889,8 @@ function pickSources(account, conversation, documentIds) {
       sectionPath: doc.overview?.docType === "Spreadsheet" ? "Sheet: Summary" : "2. Key terms > 2.1 Notice",
       snippet:
         doc.overview?.docType === "Spreadsheet"
-          ? "| Metric | Q2 | Q3 |\n|---|---|---|\n| Revenue | $4.31M | $4.82M |\n| Growth | — | 12% |"
-          : `Either party may end this agreement by giving **30 days' written notice**. Refunds for prepaid fees are paid within **14 days** of the end date. (${doc.title})`,
+          ? `| Metric | Q2 | Q3 |\n|---|---|---|\n| Revenue | $4.31M | $4.82M |\n| Growth | — | 12% |${sampleNote(doc.title)}`
+          : `Either party may end this agreement by giving **30 days' written notice**. Refunds for prepaid fees are paid within **14 days** of the end date.${sampleNote(doc.title)}`,
       kind: doc.overview?.docType === "Spreadsheet" ? "table" : "text",
       score: 0.9 - sources.length * 0.1,
     });
@@ -937,8 +1011,8 @@ async function streamAnswer(account, conversation, body, res) {
 
     const passages = lower.includes("passages");
     const answer = passages
-      ? `**I couldn't reach an AI model just now, so here are the most relevant passages from your documents:**\n\n> Either party may end this agreement by giving 30 days' written notice. [1]\n\n> Refunds for prepaid fees are paid within 14 days of the end date. [${Math.min(2, sources.length)}]`
-      : `Either party can end the agreement by giving **30 days' written notice** [1]. Any prepaid fees are refunded **within 14 days** of the end date [${Math.min(2, sources.length)}].\n\nA few things to keep in mind:\n\n- The notice has to be **in writing**; an email to the account contact counts [1]\n- The 30 days start on the day the notice is received [1]\n- Refunds cover only fees for the period after the end date [${Math.min(2, sources.length)}]`;
+      ? `${SAMPLE_ANSWER_NOTE}**I couldn't reach an AI model just now, so here are the most relevant passages from your documents:**\n\n> Either party may end this agreement by giving 30 days' written notice. [1]\n\n> Refunds for prepaid fees are paid within 14 days of the end date. [${Math.min(2, sources.length)}]`
+      : `${SAMPLE_ANSWER_NOTE}Either party can end the agreement by giving **30 days' written notice** [1]. Any prepaid fees are refunded **within 14 days** of the end date [${Math.min(2, sources.length)}].\n\nA few things to keep in mind:\n\n- The notice has to be **in writing**; an email to the account contact counts [1]\n- The 30 days start on the day the notice is received [1]\n- Refunds cover only fees for the period after the end date [${Math.min(2, sources.length)}]`;
 
     if (lower.includes("fallback")) {
       const partial = "Either party can end the agreement by giving ";
@@ -1239,6 +1313,36 @@ async function handle(req, res) {
       account.documents = account.documents.filter((d) => d !== doc);
       return send(res, 204, null);
     }
+    if (method === "POST" && route[2] === "reprocess" && route.length === 3) {
+      if (doc.versions.some((v) => ["uploading", "queued", "processing"].includes(v.status))) {
+        return fail(res, 409, "conflict", "A version of this document is still being processed. Try again when it's ready.");
+      }
+      const current = doc.versions.find((v) => v.status === "ready");
+      if (!current) return fail(res, 409, "conflict", "This document has no version that is ready, so there is nothing to split again.");
+      // Same file, no upload: a new queued version, exactly like right after uploading one.
+      const n = Math.max(0, ...doc.versions.map((v) => v.versionNumber)) + 1;
+      doc.versions.push(
+        version(doc.id, n, current.filename, current.fileKind, current.sizeBytes, {
+          status: "queued",
+          stage: "queued",
+          progress: 0,
+          processedAt: null,
+          createdAt: now(),
+          pageCount: current.pageCount,
+          warnings: current.warnings,
+        }),
+      );
+      doc.updatedAt = now();
+      doc.simulate = {
+        start: Date.now(),
+        duration: 14_000,
+        from: 0,
+        queueMs: 1500,
+        resplit: { chunkCount: current.chunkCount, chunkTokens: current.chunking?.chunkTokens ?? RAG_DEFAULTS.chunkTokens },
+      };
+      await sleep(400);
+      return send(res, 200, toDocumentDTO(doc));
+    }
     if (route[2] === "versions") {
       const v = doc.versions.find((x) => x.id === route[3]);
       if (!v) return fail(res, 404, "not_found", "Version not found.");
@@ -1454,6 +1558,30 @@ async function handle(req, res) {
         Object.assign(key, { hasUserKey: false, last4: null, model: null, updatedAt: null });
         return send(res, 204, null);
       }
+    }
+  }
+
+  // ---- search settings ----
+  if (route[0] === "settings" && route[1] === "rag" && route.length === 2) {
+    if (method === "GET") return send(res, 200, ragSettingsDTO(account));
+    if (method === "PUT") {
+      const body = await readJson(req);
+      await sleep(400);
+      const problem = ragSettingsProblem(body);
+      if (problem) {
+        return fail(res, 400, "validation_failed", `Please check your input — ${problem.field}: ${problem.message}`, {
+          fields: { [problem.field]: problem.message },
+        });
+      }
+      const values = Object.fromEntries(RAG_KEYS.map((key) => [key, body[key]]));
+      // Saving the defaults is the same as resetting: "customized" means "differs from the defaults".
+      account.ragSettings = RAG_KEYS.every((key) => values[key] === RAG_DEFAULTS[key]) ? null : values;
+      return send(res, 200, ragSettingsDTO(account));
+    }
+    if (method === "DELETE") {
+      await sleep(300);
+      account.ragSettings = null;
+      return send(res, 204, null);
     }
   }
 

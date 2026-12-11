@@ -7,6 +7,7 @@ import type {
   CreateUploadResponse,
   DocumentDTO,
   MatchDocumentResponse,
+  RagSettingsDTO,
 } from '@docschat/shared';
 import { withTenant } from '../../src/db/pool.js';
 import { closeDatabase, countRows, resetDatabase } from './helpers/db.js';
@@ -55,6 +56,10 @@ beforeAll(async () => {
 
   await alice.agent.put('/api/settings/ai/providers/openai').send({ apiKey: 'sk-good-alice-key-WXYZ' }).expect(200);
   await alice.agent.put('/api/settings/ai/order').send({ order: ['openai'] }).expect(200);
+  await alice.agent
+    .put('/api/settings/rag')
+    .send({ chunkTokens: 200, chunkOverlapTokens: 20, passagesPerAnswer: 9, searchDepth: 36 })
+    .expect(200);
 });
 afterAll(closeDatabase);
 
@@ -74,6 +79,8 @@ describe('cross-tenant isolation', () => {
     await bob.agent.delete(`/api/documents/${a.doc}`).expect(404);
     await bob.agent.delete(`/api/documents/${a.doc}/versions/${a.version}`).expect(404);
     await bob.agent.post(`/api/documents/${a.doc}/versions/${a.version}/retry`).expect(404);
+    await bob.agent.post(`/api/documents/${a.doc}/reprocess`).expect(404);
+    expect(await countRows('document_versions', 'document_id = $1', [a.doc])).toBe(1);
     await bob.agent.get(`/api/documents/${a.doc}/versions/${a.version}/file`).expect(404);
     await bob.agent.get('/api/documents/not-a-uuid').expect(404);
     expect(await countRows('documents', 'id = $1', [a.doc])).toBe(1);
@@ -132,6 +139,25 @@ describe('cross-tenant isolation', () => {
     expect(mine.order).toEqual(['openai']);
   });
 
+  it('settings: search settings are per user, and resetting mine leaves theirs alone', async () => {
+    const bobs = (await bob.agent.get('/api/settings/rag').expect(200)).body as RagSettingsDTO;
+    expect(bobs.customized).toBe(false);
+    expect(bobs.values).toEqual(bobs.defaults);
+    await bob.agent.delete('/api/settings/rag').expect(204);
+    const alices = (await alice.agent.get('/api/settings/rag').expect(200)).body as RagSettingsDTO;
+    expect(alices.customized).toBe(true);
+    expect(alices.values).toEqual({ chunkTokens: 200, chunkOverlapTokens: 20, passagesPerAnswer: 9, searchDepth: 36 });
+    // Each user's answers are given that user's own values.
+    const aliceInput = answerer.inputs.findLast((i) => i.userId === alice.user.id);
+    const bobInput = answerer.inputs.findLast((i) => i.userId === bob.user.id);
+    expect(bobInput?.search).toEqual({
+      passagesPerAnswer: bobs.defaults.passagesPerAnswer,
+      searchDepth: bobs.defaults.searchDepth,
+    });
+    // Alice asked before she changed her settings (see beforeAll), so that answer used the defaults.
+    expect(aliceInput?.search).toEqual(bobInput?.search);
+  });
+
   it('row-level security returns zero rows of another user from every tenant table', async () => {
     const tables = [
       'documents',
@@ -144,6 +170,7 @@ describe('cross-tenant isolation', () => {
       'jobs',
       'user_api_keys',
       'user_ai_settings',
+      'user_rag_settings',
     ];
     for (const table of tables) {
       const seen = await withTenant(bob.user.id, async (tx) => {
@@ -161,5 +188,16 @@ describe('cross-tenant isolation', () => {
         tx.query('INSERT INTO conversations (user_id, title) VALUES ($1, $2)', [alice.user.id, 'smuggled']),
       ),
     ).rejects.toThrow(/row-level security/);
+    await expect(
+      withTenant(bob.user.id, (tx) =>
+        tx.query(
+          `INSERT INTO user_rag_settings (user_id, chunk_tokens, chunk_overlap_tokens, passages_per_answer, search_depth)
+           VALUES ($1, 300, 30, 6, 24)
+           ON CONFLICT (user_id) DO UPDATE SET chunk_tokens = 300`,
+          [alice.user.id],
+        ),
+      ),
+    ).rejects.toThrow(/row-level security/);
+    expect(await countRows('user_rag_settings', 'user_id = $1 AND chunk_tokens = 200', [alice.user.id])).toBe(1);
   });
 });

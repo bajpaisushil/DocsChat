@@ -110,6 +110,11 @@ describe('deletion', () => {
     await ingest(agent, 'mine.txt', '# Mine\n\nPersonal notes.\n');
     await askScoped(agent, null);
     await agent.put('/api/settings/ai/order').send({ order: ['ollama'] }).expect(200);
+    await agent
+      .put('/api/settings/rag')
+      .send({ chunkTokens: 300, chunkOverlapTokens: 30, passagesPerAnswer: 8, searchDepth: 32 })
+      .expect(200);
+    expect(await countRows('user_rag_settings', 'user_id = $1', [user.id])).toBe(1);
 
     await agent.delete('/api/auth/me').send({ confirm: 'DELETE' }).expect(204);
     for (const table of [
@@ -123,6 +128,7 @@ describe('deletion', () => {
       'jobs',
       'user_api_keys',
       'user_ai_settings',
+      'user_rag_settings',
       'sessions',
     ]) {
       expect(await countRows(table, 'user_id = $1', [user.id]), table).toBe(0);

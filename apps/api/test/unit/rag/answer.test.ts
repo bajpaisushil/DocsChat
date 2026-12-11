@@ -425,6 +425,31 @@ describe('answerQuestion: conversation, budget, abort, errors', () => {
     expect(sourcesEvent?.type === 'sources' && sourcesEvent.sources).toHaveLength(6);
   });
 
+  it("searches and reads with the user's search settings; the smaller prompt keeps its share", async () => {
+    const ten = Array.from({ length: 10 }, (_, i) => chunk(`The tenant must give 60 days notice, clause ${i + 10}.`));
+    const chain = new FakeChain({ stream: answerSteps('The tenant must give 60 days notice [1].') });
+    const { answer, deps, calls } = setup(retrieval(ten), chain);
+    const events = await collect(answer(input({ search: { passagesPerAnswer: 9, searchDepth: 36 } }), deps));
+
+    expect(calls[0]?.params).toMatchObject({ topK: 9, fusedLimit: 36 });
+    const sourcesEvent = events.find((e) => e.type === 'sources');
+    expect(sourcesEvent?.type === 'sources' && sourcesEvent.sources).toHaveLength(9);
+    const req = chain.streamCalls[0]?.req;
+    expect(req?.messages[0]?.content).toContain('<source id="9"');
+    expect(req?.messages[0]?.content).not.toContain('<source id="10"');
+    // 9 passages → 6 in the smaller prompt (the same 4-of-6 share as the defaults).
+    expect(req?.compact?.messages[0]?.content).toContain('<source id="6"');
+    expect(req?.compact?.messages[0]?.content).not.toContain('<source id="7"');
+  });
+
+  it('leaves the search limits to the defaults when no settings are passed', async () => {
+    const chain = new FakeChain({ stream: answerSteps('The tenant must give 60 days notice [1].') });
+    const { answer, deps, calls } = setup(retrieval([NOTICE]), chain);
+    await collect(answer(input(), deps));
+    expect(calls[0]?.params).not.toHaveProperty('topK');
+    expect(calls[0]?.params).not.toHaveProperty('fusedLimit');
+  });
+
   it('stops without a result when the client aborts mid-stream', async () => {
     const controller = new AbortController();
     const chain = new FakeChain({

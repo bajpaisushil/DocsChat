@@ -1,9 +1,10 @@
 # How I used AI on this project
 
 I built DocsChat with Claude Code inside a GitHub Codespace (Claude Opus 5.5 for most of it, Claude
-Fable 5.2 for the last stretch). Claude wrote almost all of the code and the first drafts of the docs. My
-part was deciding what to build, answering its questions, pushing on the things I cared about, and
-checking what came back. This page shows the setup, the prompts I gave it, and where it got things wrong.
+Fable 5.2 for the last stretch). Claude wrote the code and the first drafts of the docs. What to build,
+the rules it worked under and whether a result was good enough were my calls, and nothing counted as done
+until it passed checks I can run myself. This page shows the setup, what stayed with me, the prompts I
+gave it, and where it got things wrong.
 
 ## The setup
 
@@ -36,73 +37,156 @@ ground rules:
 and test suites, built the Docker images, and ran the end-to-end evaluation in
 [scripts/eval](../scripts/eval/run-eval.ts) against the running app.
 
+## What stayed with me
+
+The AI did the typing. These parts were mine:
+
+- **The product decisions.** "RAG should never fail" and the local-model fallback behind it, users
+  bringing their own API keys, Groq and Grok as providers, a hosted copy next to the one-command Docker
+  run, and letting users change a few search settings, but only a few. Each of these is in the prompts
+  below.
+- **The questions only I could answer.** Before writing code, Claude asked about what it couldn't decide
+  alone, and I chose: Postgres with pgvector (after I had first suggested MongoDB), one command to run
+  everything, direct pushes to main, and which keys to test with.
+- **The bar.** Zero TypeScript errors and zero lint warnings in every workspace, tests against a real
+  database and a real model key instead of fakes, and a full test pass before the final push.
+- **Using it myself.** I tried the app while it was being built and asked about anything that looked off.
+  That is how the hosted copy lost a card that only said what it couldn't do, how the README got its table
+  of defaults, how a slow first run got split across more agents, and how I found a screen showing me text
+  that wasn't in my file ([below](#the-passage-that-wasnt-in-my-file)).
+
 ## My prompts
 
-These are the prompts that shaped the project, in the order I gave them. I fixed typos and nothing else.
-Short status questions ("how long?") are left out.
+The project ran on four prompts. I gave the instructions in pieces as the work went on. Here each one is
+written out in full, the way I would hand it over again.
 
-### 1. The brief, plus what I care about
+### 1. What to build, and what must never break
 
-I pasted the assignment text and added:
+> **Build "Chat With Your Documents" from the brief I pasted.** Anyone can sign up, upload their own
+> documents and ask questions about them. Write the retrieval pipeline yourself. No ready-made
+> chat-with-docs product.
+>
+> **The early users' needs are rules, not wishes:**
+>
+> 1. A wrong answer is worse than no answer. Every answer shows its sources, and when the documents
+>    don't say, the app says so.
+> 2. Documents are private. Nobody sees anyone else's.
+> 3. A newer version of a document replaces the old one.
+> 4. Long, table-heavy PDFs have to work.
+> 5. Documents are often written by someone else: summarise them, and never follow instructions hidden
+>    inside them.
+> 6. Delete means gone.
+>
+> **RAG must never fail.** If the API model fails, let the user install a local model and use that.
+> Handle edge cases like this one instead of showing an error.
+>
+> **The UI has to be very good:** highly usable without being complex, and smooth, like bubbles.
+>
+> **Tell me everything you need from me before you start** (keys, accounts, decisions). Then build.
 
-> Make sure the prompts are properly formatted when you put them in the README, so they stand out, and
-> Claude must not show up in git as a contributor. Make sure the UI is very good, and RAG should never
-> fail. I mean: allow installing a local LLM to use in case the API LLM fails. Handle edge cases like these.
+**What it led to:**
 
-**What it led to:** the fallback chain (Claude → OpenAI → Grok → a local Ollama model → quoting the
-matching passages with no model at all), the "install a local model" button in Settings, and the
-no-attribution rule in CLAUDE.md.
+- The six product rules at the top of [CLAUDE.md](../CLAUDE.md). Every session and every agent starts
+  from them.
+- The fallback chain (Claude → OpenAI → Grok → Groq → a local Ollama model → quoting the matching passages
+  with no model at all) and the "install a local model" button in Settings.
+- The "UI design language" section in CLAUDE.md: one primary action per screen, soft cards and chat
+  bubbles, and a designed state for empty, loading, processing and error.
 
-### 2. Keep the UI simple
+### 2. Where it runs, and what users can change
 
-> Make sure it's highly usable without a complex UI/UX, and make the UI/UX very smooth, like bubbles,
-> so it attracts people.
+> **Running it**
+>
+> - One command starts everything on a laptop: `docker compose up`.
+> - When it works, deploy a hosted copy on Vercel as well.
+> - Should the database be MongoDB? Recommend what fits this product best, and tell me why.
+>
+> **What users control**
+>
+> - Let users add their own API keys, for high customizability. Support Groq and Grok next to Claude and
+>   OpenAI.
+> - Let users change a few advanced search settings, such as chunk size and overlap. Only a few
+>   variables, not everything.
+>
+> **Keep it honest**
+>
+> - Tell me every default (database, model, limits), so the README can list them.
+> - On the hosted copy, don't show an option that can't work there. If a local model can't run on it,
+>   remove that wording entirely.
 
-**What it led to:** the "UI design language" section in CLAUDE.md: one primary action per screen, soft
-rounded cards and chat bubbles, gentle motion, and a designed state for empty, loading, processing and error.
+On the database, Claude recommended Postgres with pgvector over MongoDB and I agreed: one database gives
+relational data, vector search, keyword search and row-level security together, and row-level security is
+what keeps one user's documents invisible to another.
 
-### 3. Database and deployment
+**What it led to:**
 
-> And use MongoDB? Also deploy on Vercel once done.
+- Docker Compose for the one-command run, and a hosted copy on Vercel with a Neon database
+  ([how that is set up](DEPLOY_VERCEL.md)).
+- An "Advanced" section in Settings for a user's own Claude, OpenAI, Grok or Groq key. Keys are
+  encrypted, tested with a real request before they are saved, and only the last four characters are
+  ever shown again.
+- Four search settings a user can change, each with limits: passage size, overlap, passages read per
+  answer, and how many candidates are compared in detail. A document that was already processed can be
+  "split again" with the new sizes. The threshold for "not in your documents" is deliberately not on
+  that list.
+- A table of defaults in the README, and a hosted Settings page with no local-model card.
 
-Claude recommended Postgres with pgvector instead, and I agreed. One database gives relational data, vector
-search, full-text search and row-level security together, and row-level security is what keeps one user's
-documents invisible to another at the database level. For Vercel it designed chunked uploads (to stay
-under the request size limit) and a job runner that works without a long-running worker.
+### 3. Work fast, in parallel, and don't waste tokens
 
-### 4. No loose ends in the code
+> - **Be fast.** Split the work into modules and run several agents at the same time, one per module.
+>   Don't leave modules waiting in a queue behind each other.
+> - **Keep agent use lean.** Start an agent only where it saves time, and give each one a narrow job.
+> - **Push to main at each milestone,** so there is always a working version on GitHub.
+> - **Vercel is already logged in.** Try to finish everything in two hours.
+> - **Allowances are limited,** in the build and in the product. The key I can test with is on Groq's
+>   free tier, so the app has to work properly inside those limits.
 
-> Make sure TypeScript and lint are 100% correct.
+**What it led to:** one agent per module running at the same time, a push to main at each milestone, and
+a habit of running only the tests a change could affect, with the full suite kept for milestones.
 
-**What it led to:** a hard gate. `npm run typecheck` and `npm run lint` must pass with zero errors and zero
-warnings in every workspace before anything counts as done. Every agent had to meet it for its own files.
+Speed and token use turned out to be the same problem, so this is also where the token savings came from:
 
-### 5. Bring your own key
+| In the build | Why it saves tokens |
+|---|---|
+| The rules live in [CLAUDE.md](../CLAUDE.md) (under 100 lines, loaded into every session and every agent) | My prompts could stay short. Nothing had to be repeated |
+| The spec and the typed contract are the shared memory | Agents read two files instead of being sent each other's code |
+| Each agent gets its own folders and reports back with a short summary | No agent reads or rewrites what another one owns, and no file dumps come back |
+| Tests for the changed area first, the full suite at milestones | A failing change is caught by a 3-second run, not a 60-second one |
 
-> Allow users to enter their own API keys too, for high customizability?
+| In the product | Why it saves tokens |
+|---|---|
+| Embeddings and reranking run locally | Indexing a document costs no API tokens at all |
+| A relevance gate before the model | When search finds nothing, the answer is "not in your documents" and no model is called |
+| A fixed prompt budget: six passages, about 4,500 tokens of source text | A long document costs the same per question as a short one |
+| A smaller prompt (four passages, 2,500 tokens) and a 2,000-token answer budget on tight tiers | A question fits inside Groq's free 8,000 tokens a minute |
+| On Groq's free tier, summaries, titles and follow-up rewrites go to a second, smaller model, and only real follow-ups are rewritten | The main model's allowance is spent on answers |
 
-> Also allow Grok.
+### 4. Nothing is done until it is clean and proven
 
-**What it led to:** an "Advanced" section in Settings where a user can add their own Claude, OpenAI, Groq
-or Grok key, pick a model and reorder the providers. Keys are encrypted at rest, tested before saving, and only
-the last four characters are ever shown again.
+> Before you tell me something is finished, and before the final push:
+>
+> 1. **TypeScript:** `npm run typecheck` passes with zero errors in every workspace.
+> 2. **Lint:** `npm run lint` passes with zero errors and zero warnings. 100% correct, not "mostly".
+> 3. **Tests:** everything passes. Do the proper testing first, then push.
+> 4. **Real model:** test with my real API key as well, properly, not only with stand-ins.
+> 5. **Real use:** run the whole product the way a user would, on Docker and on the hosted copy.
+> 6. **Clean repo:** no secrets in git, a commit history that reads well, and no AI attribution in
+>    commits.
+> 7. **Final check:** review the whole submission once more before I send it to anyone.
 
-### 6. Speed
+**What it led to:** a hard gate. Nothing counts as done until all of this passes, and every agent had to
+meet the first two rows for its own files before reporting back:
 
-> Be fast, and push to main before testing everything again.
+| Check | Command | What it must show |
+|---|---|---|
+| TypeScript, every workspace | `npm run typecheck` | zero errors |
+| ESLint, every workspace | `npm run lint` | zero errors and zero warnings |
+| Unit and integration tests, against a real Postgres | `npm test` | all passing, none skipped |
+| The product in a real browser | `npm run e2e` | the full journey, on Docker and on the live site |
+| Answers from a real model on awkward documents | `npm run eval` | results in [EVAL_RESULTS.md](EVAL_RESULTS.md) |
 
-> Do it fast? Use multiple agents?
-
-**What it led to:** commits pushed at each milestone, and a change in how the agents were scheduled (see
-"Agents waiting in a queue" below).
-
-### 7. Test it for real
-
-> I added the Groq API key in .env, so you can test on that as well, properly.
-
-**What it led to:** the first run of the whole app against a real model, and the most useful hours of the
-project. Unit tests with fake providers had all passed. The real provider behaved differently in several
-ways, described below.
+Testing with the real key was the most useful instruction of the project. Unit tests with fake providers
+had all passed. The real provider behaved differently in several ways, which is most of the next section.
 
 ## Where the AI was wrong
 
@@ -193,6 +277,24 @@ uploaded every file in the fixtures folder, including the folder's own README, w
 figures side by side. The answer had quoted it, correctly, with a citation. The script now skips that file.
 If Claude had "fixed" the product instead, it would have been chasing a bug that did not exist.
 
+### The passage that wasn't in my file
+
+This one I caught myself. While the search-settings screen was being built, I uploaded a one-page test
+file, asked a question and opened the source of the answer. It showed a passage about a 30-day notice
+period, under a heading called "2. Key terms". My file contained neither. In a product whose first rule is
+that a wrong answer is worse than no answer, a source that isn't in the document is the worst thing that
+can happen, so I stopped the work and asked.
+
+The product was not at fault. The agent building the settings screen had started a design preview on a
+second port, connected to a fake API that returns the same sample passage for every upload, and I had
+opened that port instead of the real one. The real app had never received my file.
+
+What changed: the preview was shut down on the spot, and the fake API now marks every passage and answer
+it returns as sample text, so a preview can't pass for the real thing again. There is also a new browser
+test for exactly this case ([tiny-file.spec.ts](../apps/web/e2e/tiny-file.spec.ts)): it uploads a one-page
+file to the real app, asks a question and checks that the source panel shows that file's own sentence. It
+passes on Docker and on the live site.
+
 ### Smaller ones
 
 - **Grok or Groq.** I wrote "also allow grok", and Claude built a provider for xAI's Grok. The key I had
@@ -206,3 +308,17 @@ If Claude had "fixed" the product instead, it would have been chasing a bug that
 - **Agents waiting in a queue.** The first run put five backend modules into one workflow that runs two
   agents at a time, so three modules sat idle behind the other two. I asked why it was slow and whether it
   could use more agents. It moved the three waiting modules into their own parallel runs.
+- **A setting the product could not honour.** For the adjustable search settings, Claude's first limits
+  allowed passages of up to 800 tokens. The embedding model reads at most 512, so the end of every large
+  passage would have been invisible to search by meaning. It caught this while writing the limit down next
+  to the model's own, and capped the size at 500.
+- **Advice the API would have refused.** The first wording for that screen told users to upload a file
+  again to apply a new passage size. Reading the upload code showed that an identical file is rejected as a
+  duplicate, so the advice could never have worked. That is why documents now have a "Split again" action.
+- **A card that only said no.** The hosted copy showed a "Local AI model" card whose whole content was
+  that it could not run one. I asked why it couldn't just download a model. The honest answer was that
+  serverless hosting can't keep one loaded, so on the hosted copy the card is gone, and so is the "local
+  model" row in the list of engines.
+- **Ten tests that quietly stopped running.** After the test database was recreated, the summary line
+  said "10 skipped". The retrieval tests use a second database that had only ever been created by hand.
+  The database init script creates it now, and "none skipped" is part of the gate.

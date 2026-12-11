@@ -79,7 +79,7 @@ export function createApp(deps: AppDeps, options: AppOptions = {}): Express {
 
   // Everything else requires a session.
   const authed: RequestHandler[] = [requireUser];
-  app.use('/api/documents', authed, documentsRouter(deps));
+  app.use('/api/documents', authed, documentsRouter(deps, uploadLimiter));
   app.use('/api/uploads', authed, uploadsRouter(deps, uploadLimiter));
   app.use('/api/conversations', authed, conversationsRouter(deps, messageLimiter));
   app.use('/api/settings', authed, settingsRouter(deps, keyTestLimiter));

@@ -71,8 +71,24 @@ export const PROMPT_BUDGETS: Readonly<Record<'standard' | 'compact', PromptBudge
   },
 };
 
-function budgetFor(opts: { compact: boolean }): PromptBudget {
-  return opts.compact ? PROMPT_BUDGETS.compact : PROMPT_BUDGETS.standard;
+export interface PromptFitOptions {
+  compact: boolean;
+  /**
+   * The user's "passages per answer" setting. It replaces the standard budget's source count; the
+   * compact prompt keeps its usual share of it (4 of 6). The token budgets do not move, so a
+   * higher setting can never outgrow what a small API tier or a local model accepts.
+   */
+  passagesPerAnswer?: number;
+}
+
+function budgetFor(opts: PromptFitOptions): PromptBudget {
+  const base = opts.compact ? PROMPT_BUDGETS.compact : PROMPT_BUDGETS.standard;
+  if (opts.passagesPerAnswer === undefined || !Number.isFinite(opts.passagesPerAnswer)) return base;
+  const wanted = Math.max(1, Math.floor(opts.passagesPerAnswer));
+  const maxSources = opts.compact
+    ? Math.max(2, Math.round((wanted * PROMPT_BUDGETS.compact.maxSources) / PROMPT_BUDGETS.standard.maxSources))
+    : wanted;
+  return maxSources === base.maxSources ? base : { ...base, maxSources };
 }
 
 /**
@@ -82,7 +98,7 @@ function budgetFor(opts: { compact: boolean }): PromptBudget {
  */
 export function fitSourcesToBudget<T extends { content: string }>(
   sources: readonly T[],
-  opts: { compact: boolean },
+  opts: PromptFitOptions,
 ): T[] {
   const budget = budgetFor(opts);
   const out: T[] = [];
@@ -152,7 +168,7 @@ export function buildAnswerMessages(
   question: string,
   sources: SourcePassage[],
   history: PriorTurn[],
-  opts: { compact: boolean },
+  opts: PromptFitOptions,
 ): { system: string; messages: LlmMessage[] } {
   const budget = budgetFor(opts);
   const fitted = fitSourcesToBudget(sources, opts);

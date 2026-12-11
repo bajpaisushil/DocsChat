@@ -221,7 +221,12 @@ async function* runAnswer(
   try {
     retrieval = await retrieveFn(
       input.userId,
-      { query: searchQuery, documentIds: input.documentIds, signal },
+      {
+        query: searchQuery,
+        documentIds: input.documentIds,
+        ...(input.search ? { topK: input.search.passagesPerAnswer, fusedLimit: input.search.searchDepth } : {}),
+        signal,
+      },
       { embedder: deps.embedder, reranker: deps.reranker },
     );
   } catch (err) {
@@ -243,7 +248,9 @@ async function* runAnswer(
   }
 
   // 3. Sources: exactly the passages the model will read, numbered from 1.
-  const sources: SourcePassage[] = fitSourcesToBudget(retrieval.chunks, { compact }).map((chunk, i) => ({
+  const passagesPerAnswer = input.search?.passagesPerAnswer;
+  const fit = (small: boolean) => ({ compact: small, ...(passagesPerAnswer === undefined ? {} : { passagesPerAnswer }) });
+  const sources: SourcePassage[] = fitSourcesToBudget(retrieval.chunks, fit(compact)).map((chunk, i) => ({
     ...chunk,
     marker: i + 1,
   }));
@@ -252,7 +259,7 @@ async function* runAnswer(
 
   // 4. Generating.
   yield { type: 'status', stage: 'generating' };
-  const { system, messages } = buildAnswerMessages(question, sources, history, { compact });
+  const { system, messages } = buildAnswerMessages(question, sources, history, fit(compact));
   const request: LlmRequest = {
     system,
     messages,
@@ -263,7 +270,7 @@ async function* runAnswer(
   // The same prompt with fewer, shorter passages (a prefix of the same numbered sources), for a
   // provider further down the chain that prefers a small prompt: a local model, or an API tier
   // with a tight tokens-per-minute allowance.
-  if (!compact) request.compact = buildAnswerMessages(question, sources, history, { compact: true });
+  if (!compact) request.compact = buildAnswerMessages(question, sources, history, fit(true));
   const filter = new SentinelFilter();
   let shownSinceReset = false;
   let current: { id: LlmProviderId; label: string } | null = null;

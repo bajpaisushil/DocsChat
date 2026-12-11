@@ -22,7 +22,7 @@ import type {
 
 export const VERSION_COLUMNS = `v.id, v.document_id, v.version_number, v.filename, v.file_kind, v.mime_type,
   v.size_bytes, v.status, v.stage, v.progress, v.error, v.page_count, v.chunk_count, v.warnings,
-  v.created_at, v.processed_at, v.superseded_at`;
+  v.chunk_tokens, v.chunk_overlap_tokens, v.created_at, v.processed_at, v.superseded_at`;
 
 export interface VersionRow {
   id: string;
@@ -39,6 +39,9 @@ export interface VersionRow {
   page_count: number | null;
   chunk_count: number | null;
   warnings: unknown;
+  /** The passage size and overlap this version was split with (null: not split yet, or not recorded). */
+  chunk_tokens: number | null;
+  chunk_overlap_tokens: number | null;
   created_at: Date;
   processed_at: Date | null;
   superseded_at: Date | null;
@@ -112,6 +115,10 @@ export function toVersionDTO(row: VersionRow): VersionDTO {
     error: row.error,
     pageCount: row.page_count,
     chunkCount: row.chunk_count,
+    chunking:
+      row.chunk_tokens === null || row.chunk_overlap_tokens === null
+        ? null
+        : { chunkTokens: row.chunk_tokens, chunkOverlapTokens: row.chunk_overlap_tokens },
     warnings: toWarnings(row.warnings),
     createdAt: row.created_at.toISOString(),
     processedAt: iso(row.processed_at),

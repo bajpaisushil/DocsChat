@@ -3,9 +3,9 @@
 #
 #   docker compose up --build        then open http://localhost:3000
 #
-# Optional: put ANTHROPIC_API_KEY / OPENAI_API_KEY / XAI_API_KEY in a .env file next to this
-# one. Without any key the app still answers, using a local model you can install from the
-# app's status panel, or by quoting the matching passages directly.
+# Optional: put ANTHROPIC_API_KEY / OPENAI_API_KEY / XAI_API_KEY / GROQ_API_KEY in a .env file
+# next to this one. Without any key the app still answers, using a local model you can install
+# from the app's Settings page, or by quoting the matching passages directly.
 
 name: docschat
 

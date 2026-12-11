@@ -17,6 +17,7 @@ import type {
   MatchDocumentRequest,
   MatchDocumentResponse,
   ProviderKeyDTO,
+  RagSettingsDTO,
   SaveProviderKeyRequest,
   SetActiveLocalModelRequest,
   SignupRequest,
@@ -26,6 +27,7 @@ import type {
   UpdateAiOrderRequest,
   UpdateConversationRequest,
   UpdateMeRequest,
+  UpdateRagSettingsRequest,
   UserDTO,
 } from "@docschat/shared";
 
@@ -181,6 +183,8 @@ export const api = {
     match: (body: MatchDocumentRequest, signal?: AbortSignal) =>
       request<MatchDocumentResponse>("/api/documents/match", { method: "POST", body, signal }),
     remove: (id: string) => request<void>(`/api/documents/${enc(id)}`, { method: "DELETE" }),
+    /** Splits the current version's file again with the user's current search settings, as a new version. */
+    reprocess: (id: string) => request<DocumentDTO>(`/api/documents/${enc(id)}/reprocess`, { method: "POST" }),
     removeVersion: (id: string, versionId: string) =>
       request<void>(`/api/documents/${enc(id)}/versions/${enc(versionId)}`, { method: "DELETE" }),
     retryVersion: (id: string, versionId: string) =>
@@ -223,5 +227,9 @@ export const api = {
       request<void>(`/api/settings/ai/providers/${provider}`, { method: "DELETE" }),
     setOrder: (body: UpdateAiOrderRequest) =>
       request<AiSettingsDTO>("/api/settings/ai/order", { method: "PUT", body }),
+    rag: (signal?: AbortSignal) => request<RagSettingsDTO>("/api/settings/rag", { signal }),
+    saveRag: (body: UpdateRagSettingsRequest) =>
+      request<RagSettingsDTO>("/api/settings/rag", { method: "PUT", body }),
+    resetRag: () => request<void>("/api/settings/rag", { method: "DELETE" }),
   },
 };

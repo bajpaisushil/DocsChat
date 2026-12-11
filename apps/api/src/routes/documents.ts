@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import { getUser } from '../auth/middleware.js';
 import { config } from '../config.js';
 import { withTenant } from '../db/pool.js';
@@ -15,11 +15,12 @@ import {
   hasPendingWork,
   listDocuments,
   matchDocument,
+  reprocessDocument,
   retryVersion,
 } from '../services/documents.js';
 import { matchDocumentSchema } from '../services/uploads.js';
 
-export function documentsRouter(deps: Pick<AppDeps, 'kickJobs'>): Router {
+export function documentsRouter(deps: Pick<AppDeps, 'kickJobs'>, processingLimiter: RequestHandler): Router {
   const router = Router();
 
   router.get('/', async (req, res) => {
@@ -58,6 +59,19 @@ export function documentsRouter(deps: Pick<AppDeps, 'kickJobs'>): Router {
     const vid = idParam(req.params.vid, 'Version');
     await withTenant(user.id, (tx) => deleteVersion(tx, id, vid));
     res.status(204).end();
+  });
+
+  /** Split the current version's file again with the user's current search settings. */
+  router.post('/:id/reprocess', processingLimiter, async (req, res) => {
+    const user = getUser(req);
+    const id = idParam(req.params.id, 'Document');
+    const doc = await withTenant(user.id, async (tx) => {
+      await reprocessDocument(tx, id);
+      return getDocument(tx, id);
+    });
+    deps.kickJobs();
+    logger.info({ documentId: id }, 'document queued to be split again');
+    res.json(doc);
   });
 
   router.post('/:id/versions/:vid/retry', async (req, res) => {

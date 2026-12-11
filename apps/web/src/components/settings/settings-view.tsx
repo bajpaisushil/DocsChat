@@ -26,6 +26,7 @@ import { formatDate } from "@/lib/format";
 import { useMe, useSystemStatus, useUpdateMe } from "@/lib/queries";
 import { AdvancedKeys } from "./byok";
 import { EngineCard, LocalModelCard, PrivacyCard } from "./engine";
+import { SearchSettings } from "./search-settings";
 
 export function SettingsView() {
   const me = useMe();
@@ -65,6 +66,8 @@ export function SettingsView() {
         )}
 
         <AdvancedKeys />
+
+        <SearchSettings />
 
         {me.data ? <AccountCard user={me.data} /> : null}
       </div>

@@ -5,12 +5,15 @@ import type {
   CloudProviderId,
   ConversationDetailDTO,
   ConversationDTO,
+  DocumentDetailDTO,
   DocumentDTO,
   LlmProviderId,
+  RagSettingsDTO,
   SaveProviderKeyRequest,
   TestProviderKeyRequest,
   UpdateConversationRequest,
   UpdateMeRequest,
+  UpdateRagSettingsRequest,
   UserDTO,
 } from "@docschat/shared";
 import { QueryClient, useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
@@ -26,6 +29,7 @@ export const queryKeys = {
   conversation: (id: string) => ["conversation", id] as const,
   systemStatus: ["system-status"] as const,
   aiSettings: ["ai-settings"] as const,
+  ragSettings: ["rag-settings"] as const,
 };
 
 export function makeQueryClient(): QueryClient {
@@ -116,6 +120,13 @@ export function useAiSettings() {
   });
 }
 
+export function useRagSettings() {
+  return useQuery({
+    queryKey: queryKeys.ragSettings,
+    queryFn: ({ signal }) => api.settings.rag(signal),
+  });
+}
+
 /* ---------------------------------------------------------------------------------------------- */
 
 async function optimistic<T>(client: QueryClient, key: QueryKey, update: (old: T | undefined) => T | undefined) {
@@ -176,6 +187,24 @@ export function useRetryVersion() {
       client.setQueryData<DocumentDTO[]>(queryKeys.documents, (old) => old?.map((d) => (d.id === doc.id ? doc : d)));
       void client.invalidateQueries({ queryKey: queryKeys.documents });
       void client.invalidateQueries({ queryKey: queryKeys.document(doc.id) });
+    },
+  });
+}
+
+/** Splits a document's current version again with the user's current search settings. */
+export function useReprocessDocument() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.documents.reprocess(id),
+    onSuccess: (doc) => {
+      // The new version is queued: show it straight away so progress polling starts.
+      client.setQueryData<DocumentDTO[]>(queryKeys.documents, (old) => old?.map((d) => (d.id === doc.id ? doc : d)));
+      client.setQueryData<DocumentDetailDTO>(queryKeys.document(doc.id), (old) => (old ? { ...old, ...doc } : old));
+    },
+    // Also after a failure: a conflict means the document changed somewhere else.
+    onSettled: (_doc, _err, id) => {
+      void client.invalidateQueries({ queryKey: queryKeys.documents });
+      void client.invalidateQueries({ queryKey: queryKeys.document(id) });
     },
   });
 }
@@ -263,6 +292,30 @@ export function useSetProviderOrder() {
     onSuccess: (settings) => {
       client.setQueryData(queryKeys.aiSettings, settings);
       void client.invalidateQueries({ queryKey: queryKeys.systemStatus });
+    },
+  });
+}
+
+export function useSaveRagSettings() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: UpdateRagSettingsRequest) => api.settings.saveRag(body),
+    // A refetch that started before the save must not land after it and bring the old values back.
+    onMutate: () => client.cancelQueries({ queryKey: queryKeys.ragSettings }),
+    onSuccess: (settings) => client.setQueryData(queryKeys.ragSettings, settings),
+  });
+}
+
+export function useResetRagSettings() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.settings.resetRag(),
+    onSuccess: () => {
+      // The defaults are already known, so show them at once; the refetch confirms them.
+      client.setQueryData<RagSettingsDTO>(queryKeys.ragSettings, (old) =>
+        old ? { ...old, values: { ...old.defaults }, customized: false } : old,
+      );
+      void client.invalidateQueries({ queryKey: queryKeys.ragSettings });
     },
   });
 }

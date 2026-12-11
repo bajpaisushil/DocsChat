@@ -93,6 +93,9 @@ tables detected (count), low text, truncation.
 - Tiny trailing chunks (< 60 tokens) merge into the previous chunk of the same section.
 - `embedText` = `Document: <title>\nSection: <sectionPath>\n\n<content>`. `tokenCount ≈ ceil(chars / 4)`.
 - `flags.ocr` if any source block was OCR'd.
+- The sizes are the document owner's search settings (§9.1): target = passage size (default 380), overlap (default
+  50), hard max = target × 600/380 capped at 600. The pipeline reads them just before chunking and records them on
+  the version (`chunk_tokens`, `chunk_overlap_tokens` → `VersionDTO.chunking`).
 
 ### 2.6 Prompt-injection detector (`src/ingest/injection.ts`)
 Case-insensitive patterns, each with a label: ignore/disregard/forget previous|prior|above instructions;
@@ -115,10 +118,11 @@ All queries run in `withTenant`. Candidates come only from current versions:
 1. Vector: `ORDER BY c.embedding <=> $q::vector LIMIT 40` (exact scan over the user's chunks; cosine = 1 - distance).
 2. Keyword: OR-query of the question's content words (stopwords removed, tokens sanitised to `[a-z0-9]`, keep
    numbers/codes) → `to_tsquery('english', 'w1 | w2 | …')`, rank `ts_rank_cd`, LIMIT 40.
-3. Reciprocal rank fusion (k = 60) → top 24 candidates.
+3. Reciprocal rank fusion (k = 60) → top 24 candidates (`fusedLimit`; the user's "search depth", never fewer
+   than `topK`).
 4. Rerank with the cross-encoder on `sectionPath + content` (truncate passages to ~512 tokens) → final order by
-   rerank logit (ties → RRF). Keep top 6 (`topK`). Drop near-duplicates (same version, overlapping chunk_index ±1
-   with ≥ 80% token overlap).
+   rerank logit (ties → RRF). Keep top 6 (`topK`; the user's "passages per answer"). Drop near-duplicates (same
+   version, overlapping chunk_index ±1 with ≥ 80% token overlap).
 5. Relevance gate → `confidence`: none if (no candidates) OR (best rerank < −6 AND best cosine < 0.50);
    low if best rerank < −2; medium if < 2; else high. Without a reranker use cosine: none < 0.45, low < 0.55,
    medium < 0.65, else high. Constants live in one exported object so the eval can tune them.
@@ -156,7 +160,8 @@ System prompt essentials:
 Sources block (in the user turn):
 `<sources>\n<source id="1" document="…" version="2" pages="4-5" section="…" type="table">\n…\n</source>\n…</sources>`
 then `<question>…</question>`. Escape `<`/`>` inside source text. Context budget: ≤ 6 sources, total ≤ ~4.5k tokens
-(local models: ≤ 4 sources, ~2.5k tokens).
+(local models: ≤ 4 sources, ~2.5k tokens). The source count follows the user's "passages per answer" N (compact
+prompt: round(N × 4/6), at least 2); the token totals never change, so a higher N cannot outgrow a small API tier.
 
 ## 6. Verification (`src/rag/verify.ts`)
 Input: answer text + numbered sources. Steps:
@@ -244,6 +249,7 @@ blockquotes each ending with its citation. `answerStatus='passages_only'`, `prov
 | DELETE `/api/documents/:id` | → 204 | purge + redact answers (§10) |
 | DELETE `/api/documents/:id/versions/:vid` | → 204 | only non-current versions; purge + redact |
 | POST `/api/documents/:id/versions/:vid/retry` | → DocumentDTO | failed → queued |
+| POST `/api/documents/:id/reprocess` | → DocumentDTO | "Split again": queues a new version made from the current version's stored file, so it is chunked with the user's current search settings; shares the upload rate limit; 409 while a version is queued/processing or when none is ready |
 | GET `/api/documents/:id/versions/:vid/file` | → bytes | `Content-Disposition: inline`, correct MIME, `Cache-Control: private, no-store` |
 | POST `/api/uploads` | CreateUploadRequest → CreateUploadResponse (201) | |
 | PUT `/api/uploads/:id/parts/:n` | octet-stream → 204 | |
@@ -262,9 +268,33 @@ blockquotes each ending with its citation. `answerStatus='passages_only'`, `prov
 | PUT `/api/settings/ai/providers/:provider` | SaveProviderKeyRequest → ProviderKeyDTO | tests the key first (400 with the provider's message if it fails); encrypts; stores last4 |
 | POST `/api/settings/ai/providers/:provider/test` | TestProviderKeyRequest → TestProviderKeyResponse | rate-limited 10/min/user |
 | DELETE `/api/settings/ai/providers/:provider` | → 204 | |
-| PUT `/api/settings/ai/order` | UpdateAiOrderRequest → AiSettingsDTO | must be a permutation of a subset of anthropic/openai/xai/ollama |
+| PUT `/api/settings/ai/order` | UpdateAiOrderRequest → AiSettingsDTO | must be a permutation of a subset of anthropic/openai/xai/groq/ollama |
+| GET `/api/settings/rag` | → RagSettingsDTO | values, defaults, limits, `customized` |
+| PUT `/api/settings/rag` | UpdateRagSettingsRequest → RagSettingsDTO | all four values, whole numbers inside the limits (§9.1); saving the defaults removes the row |
+| DELETE `/api/settings/rag` | → 204 | back to the defaults |
 
-`GET /api/system/status` reflects the requesting user's keys/order (ProviderStatusDTO.keySource).
+`GET /api/system/status` reflects the requesting user's keys/order (ProviderStatusDTO.keySource). Where local
+models are disabled (`DEPLOYMENT=vercel` or `LOCAL_LLM_ENABLED=false`) the provider list has no local-model row
+and `localLlm.enabled` is false; the UI then shows nothing about local models.
+
+### 9.1 Per-user search settings (`src/settings/rag-settings.ts`, table `user_rag_settings`)
+
+| Setting | Default | Limits | Used |
+|---|---|---|---|
+| `chunkTokens` (passage size) | 380 | 150–500 | when a document is processed |
+| `chunkOverlapTokens` (overlap) | 50 | 0–200, and ≤ half of `chunkTokens` | when a document is processed |
+| `passagesPerAnswer` | 6 | 3–10 | on the next question |
+| `searchDepth` | 24 | 12–40 | on the next question |
+
+- Defaults are taken from the chunker and `RETRIEVAL_TUNING`, so they cannot drift. No row = defaults.
+- Limits are enforced by the API on write (400 `validation_failed` naming the field) and re-applied on read, so a
+  stored value can never leave the tested range. `chunkTokens` stops at 500 because the embedding model reads at
+  most 512 tokens; `searchDepth` stops at 40 because each search contributes at most 40 candidates.
+- Not adjustable on purpose: the relevance gate (§3.5), verification (§6) and the prompt's token totals (§5).
+- A changed passage size or overlap applies to documents processed afterwards. An existing document picks it up
+  through `POST /api/documents/:id/reprocess` (uploading the identical file again is refused as a duplicate).
+  The result is an ordinary new version: answers keep using the current one until the swap in §2.3.
+- The table has the same row-level security policy as every other tenant table and is removed with the account.
 
 Conversation title = first question trimmed to 60 chars (no LLM needed). `updated_at` bumps on each message.
 History for the model: last 3 exchanges of the conversation; a prior answer is passed as `null` if it is
@@ -320,8 +350,13 @@ Version history, Delete). Detail drawer: overview (summary, key points, suggeste
 the doc), warnings, versions list (download/open, delete old version), delete (confirm dialog that states exactly what
 is removed). Poll `/api/documents` every 1.5 s while anything is uploading/queued/processing.
 **Settings**: AI engine card (provider chain with status dots and roles, "your key"/"server key" tag), local model
-install (options with size, progress bar from the pull SSE, set active), privacy mode switch ("Local-only: never send
-document text to cloud AI"), account (name, sign out, delete account with typed confirmation).
+install (options with size, progress bar from the pull SSE, set active; the card is not rendered where local models
+are disabled), privacy mode switch ("Local-only: never send document text to cloud AI"), account (name, sign out,
+delete account with typed confirmation).
+An "Advanced: search settings" disclosure (collapsed by default) with a Default/Custom badge, one slider per
+setting in §9.1 (the overlap slider's range shrinks with the passage size), Save and "Reset to defaults". The
+document drawer shows the sizes the current version was split with and offers "Split again" when they differ from
+the user's settings.
 An "Advanced: use your own API keys" disclosure (collapsed by default — keep the main screen simple) with one row per
 provider (Claude, OpenAI, Grok, Groq): masked key input + model combobox (suggested models + free text) + Test / Save /
 Remove, showing "…last4" when saved; plus a simple provider-order editor (up/down buttons).

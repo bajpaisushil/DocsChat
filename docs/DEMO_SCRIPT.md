@@ -1,7 +1,11 @@
 # Demo video script
 
-About five minutes. Each step shows one thing the early users asked for. The test files come from
+Five to six minutes. Each step shows one thing the early users asked for. The test files come from
 `apps/api/test/fixtures/` (they are in the repo; `npm run fixtures` regenerates them).
+
+Record on the Docker version. It shows everything, including the background worker and the local model.
+The hosted copy (https://docschat-web.vercel.app) runs the same code on free tiers, without a local
+model, so mention it at the end instead of recording on it.
 
 **Before recording**
 
@@ -12,6 +16,9 @@ About five minutes. Each step shows one thing the early users asked for. The tes
 - Put at least one API key in `.env` before starting, so answers are written by a model. With a free Groq
   key, leave a few seconds between questions: the free tier allows 8,000 tokens a minute, and when it is
   used up the app shows "rate limited, trying again in N seconds" and then answers.
+- A free Groq key also has a daily allowance of roughly 40 answers per model. This script asks about
+  eight questions, so a fresh day is plenty. Don't run `npm run eval` with the same key on the day you
+  record: one run uses about half of a model's day.
 
 ## 1. Sign up and upload (40 s)
 
@@ -76,20 +83,29 @@ earlier chat and show the removed answer. Ask the hotel question again.
 **Say:** "Deleting removes the file, every version, and the search index. Answers that quoted it are wiped
 too, because they contained its text. And of course it can't answer from it any more."
 
-## 8. It never fails (45 s)
+## 8. It never fails, and it can be tuned (70 s)
 
 **Do:** Open Settings. Show the provider chain and the local model. Switch on "Local only" (or stop your
-internet connection) and ask a question. Point at "Answered by". Then open "Advanced" and show the
-bring-your-own-key section.
+internet connection) and ask a question. Point at "Answered by". Then open "Advanced: use your own API
+keys", and after that "Advanced: search settings" with its four sliders.
 
 **Say:** "This list is the order the app tries. Claude first when there is a key for it, then OpenAI, Grok
 and Groq, then a local model running on this machine that I installed from this screen. Today my answers
 come from Groq, because that is the key I added. If a provider is down or slow, the next one takes over.
 If nothing at all is available, I still get the matching passages, quoted and cited. Every answer says
-which model wrote it. Users can also bring their own API keys, which are stored encrypted."
+which model wrote it. Users can also bring their own API keys, which are stored encrypted.
 
-## 9. Close (20 s)
+"And people who want to tune the search can change four things: how big the passages are, how much they
+overlap, how many passages the model reads, and how deep the search goes. Each has limits. The one thing
+they can't change is how strict the app is about saying 'not in your documents'. If I change the passage
+size, any document I already have can be split again in one click, and answers keep coming from the
+current version until the new one is ready."
+
+## 9. Close (25 s)
+
+**Do:** Show https://docschat-web.vercel.app in a tab.
 
 **Say:** "Under the hood it's Next.js, Express and Postgres with pgvector, all TypeScript, and the retrieval
-pipeline is written from scratch. The README covers the trade-offs, what I left out, and the risks I'd
-work on next. It also shows how I used AI to build it, including where the AI was wrong."
+pipeline is written from scratch. One command runs all of it with Docker, and the same code is live on
+Vercel at this address. The README covers the trade-offs, what I left out, and the risks I'd work on next.
+It also shows how I used AI to build it, including where the AI was wrong."

@@ -7,6 +7,7 @@ import { stripExtension } from '../lib/names.js';
 import { logger } from '../logger.js';
 import { toPgVector } from '../ml/types.js';
 import { loadUserLlmOptions } from '../settings/ai-settings.js';
+import { chunkOptionsFor, loadRagValues } from '../settings/rag-settings.js';
 import { ParseError, type ChunkDraft, type ParsedDocument } from './types.js';
 
 /**
@@ -248,7 +249,10 @@ async function parseAndChunk(ctx: PipelineContext, userId: string, v: VersionSta
   await setStage(userId, v.id, 'chunking', P.parsed);
   const isNewDocument = v.current_version_id === null;
   const title = isNewDocument ? chooseTitle(parsed.title, v.filename) : v.doc_title;
-  const drafts = ctx.ingest.chunkDocument(parsed, { docTitle: title });
+  // The owner's passage size and overlap (Settings → Advanced), read as late as possible so a
+  // change made while the file was being parsed still counts. Recorded on the version below.
+  const sizes = chunkOptionsFor(await loadRagValues(userId));
+  const drafts = ctx.ingest.chunkDocument(parsed, { docTitle: title, ...sizes });
   if (drafts.length === 0) throw new ParseError(NO_TEXT_MESSAGE);
 
   const injection: InjectionSummary = { chunks: 0, pages: [], excerpt: null };
@@ -275,9 +279,17 @@ async function parseAndChunk(ctx: PipelineContext, userId: string, v: VersionSta
     await tx.query(
       `UPDATE document_versions
           SET page_count = $2, warnings = $3::jsonb, chunk_count = $4, stage = 'chunking',
-              progress = GREATEST(progress, $5)
+              progress = GREATEST(progress, $5), chunk_tokens = $6, chunk_overlap_tokens = $7
         WHERE id = $1`,
-      [v.id, parsed.pageCount, JSON.stringify(warnings), flagged.length, P.chunked],
+      [
+        v.id,
+        parsed.pageCount,
+        JSON.stringify(warnings),
+        flagged.length,
+        P.chunked,
+        sizes.targetTokens,
+        sizes.overlapTokens,
+      ],
     );
     if (isNewDocument) {
       await tx.query('UPDATE documents SET title = $2 WHERE id = $1 AND current_version_id IS NULL', [

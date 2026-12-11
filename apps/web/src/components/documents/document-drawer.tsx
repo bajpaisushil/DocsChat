@@ -1,6 +1,6 @@
 "use client";
 
-import type { DocumentDetailDTO, DocumentDTO, VersionDTO } from "@docschat/shared";
+import type { DocumentDetailDTO, DocumentDTO, VersionChunkingDTO, VersionDTO } from "@docschat/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
@@ -9,6 +9,7 @@ import {
   FileUp,
   Info,
   MessageCircleQuestionMark,
+  RefreshCw,
   RotateCcw,
   Sparkles,
   Trash,
@@ -36,7 +37,13 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { api, errorMessage, isApiError } from "@/lib/api";
 import { startConversation } from "@/lib/chat-store";
 import { formatBytes, formatDate, formatPercent, isInFlight, KIND_LABELS, pluralize, STAGE_LABELS } from "@/lib/format";
-import { useDeleteVersion, useDocument, useRetryVersion } from "@/lib/queries";
+import {
+  useDeleteVersion,
+  useDocument,
+  useRagSettings,
+  useReprocessDocument,
+  useRetryVersion,
+} from "@/lib/queries";
 import { FileIcon, VersionStatus } from "./document-bits";
 
 export function DocumentDrawer({
@@ -354,50 +361,50 @@ function VersionList({ doc }: { doc: DocumentDetailDTO }) {
           const isCurrent = version.id === currentId;
           const canDelete = !isCurrent && !isInFlight(version);
           return (
-            <li
-              key={version.id}
-              className="flex items-center gap-3 rounded-2xl border border-ink-100 bg-white/90 px-4 py-3 shadow-soft"
-            >
-              <span className="grid size-9 shrink-0 place-items-center rounded-full bg-ink-100 text-sm font-bold text-ink-600">
-                v{version.versionNumber}
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-ink-800">{version.filename}</p>
-                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-500">
-                  <span>{formatDate(version.createdAt)}</span>
-                  <span aria-hidden>·</span>
-                  <span>{formatBytes(version.sizeBytes)}</span>
-                  {isCurrent ? <Badge tone="success" className="h-5 text-[11px]">In use</Badge> : null}
-                  {!isCurrent ? <VersionStatus version={version} compact /> : null}
-                </p>
+            <li key={version.id} className="rounded-2xl border border-ink-100 bg-white/90 px-4 py-3 shadow-soft">
+              <div className="flex items-center gap-3">
+                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-ink-100 text-sm font-bold text-ink-600">
+                  v{version.versionNumber}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-ink-800">{version.filename}</p>
+                  <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-500">
+                    <span>{formatDate(version.createdAt)}</span>
+                    <span aria-hidden>·</span>
+                    <span>{formatBytes(version.sizeBytes)}</span>
+                    {isCurrent ? <Badge tone="success" className="h-5 text-[11px]">In use</Badge> : null}
+                    {!isCurrent ? <VersionStatus version={version} compact /> : null}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-0.5">
+                  {version.status !== "uploading" ? (
+                    <Tooltip content="Open original file">
+                      <a
+                        href={api.documents.fileUrl(doc.id, version.id)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={buttonClasses({ variant: "ghost", size: "icon-sm" })}
+                        aria-label={`Open version ${version.versionNumber}`}
+                      >
+                        <ExternalLink />
+                      </a>
+                    </Tooltip>
+                  ) : null}
+                  {canDelete ? (
+                    <Tooltip content="Delete this version">
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Delete version ${version.versionNumber}`}
+                        onClick={() => setDeleting(version)}
+                      >
+                        <Trash />
+                      </Button>
+                    </Tooltip>
+                  ) : null}
+                </div>
               </div>
-              <div className="flex shrink-0 items-center gap-0.5">
-                {version.status !== "uploading" ? (
-                  <Tooltip content="Open original file">
-                    <a
-                      href={api.documents.fileUrl(doc.id, version.id)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={buttonClasses({ variant: "ghost", size: "icon-sm" })}
-                      aria-label={`Open version ${version.versionNumber}`}
-                    >
-                      <ExternalLink />
-                    </a>
-                  </Tooltip>
-                ) : null}
-                {canDelete ? (
-                  <Tooltip content="Delete this version">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Delete version ${version.versionNumber}`}
-                      onClick={() => setDeleting(version)}
-                    >
-                      <Trash />
-                    </Button>
-                  </Tooltip>
-                ) : null}
-              </div>
+              {isCurrent ? <PassageSizes doc={doc} version={version} /> : null}
             </li>
           );
         })}
@@ -447,5 +454,51 @@ function VersionList({ doc }: { doc: DocumentDetailDTO }) {
         </DialogContent>
       </Dialog>
     </section>
+  );
+}
+
+function describeSizes({ chunkTokens, chunkOverlapTokens }: VersionChunkingDTO): string {
+  return `${chunkTokens} tokens with ${chunkOverlapTokens > 0 ? chunkOverlapTokens : "no"} overlap`;
+}
+
+/**
+ * How the version in use was split and, once the search settings differ from that, a way to split
+ * it again: a new version of the same file, nothing is uploaded.
+ */
+function PassageSizes({ doc, version }: { doc: DocumentDetailDTO; version: VersionDTO }) {
+  const settings = useRagSettings();
+  const reprocess = useReprocessDocument();
+  const used = version.chunking;
+  const wanted = settings.data?.values;
+  // Versions from before sizes were recorded only count as different once the settings are custom.
+  const changed = wanted
+    ? used
+      ? used.chunkTokens !== wanted.chunkTokens || used.chunkOverlapTokens !== wanted.chunkOverlapTokens
+      : settings.data?.customized === true
+    : false;
+  const canSplitAgain = changed && !isInFlight(doc.pending);
+  if (!used && !canSplitAgain) return null;
+
+  const splitAgain = () =>
+    reprocess.mutate(doc.id, {
+      onSuccess: (result) =>
+        toast.success(`Splitting “${result.title}” again`, {
+          description: "Answers keep using the current version until it's ready.",
+        }),
+      onError: (err) => toast.error("Couldn't split the document again", { description: errorMessage(err) }),
+    });
+
+  return (
+    <div className="mt-1.5 space-y-2 text-xs leading-relaxed text-ink-500 sm:pl-12">
+      {used ? <p>Split into passages of about {describeSizes(used)}</p> : null}
+      {canSplitAgain && wanted ? (
+        <>
+          <p>Your search settings changed after this document was processed (now {describeSizes(wanted)}).</p>
+          <Button variant="secondary" size="sm" loading={reprocess.isPending} onClick={splitAgain}>
+            {reprocess.isPending ? null : <RefreshCw />} Split again with your settings
+          </Button>
+        </>
+      ) : null}
+    </div>
   );
 }

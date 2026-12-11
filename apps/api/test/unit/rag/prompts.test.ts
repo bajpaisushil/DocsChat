@@ -121,6 +121,36 @@ describe('prompt budget', () => {
     expect(fitted[0]).toBe(small[0]);
     expect(fitted[1]).toBe(small[1]);
   });
+
+  it('follows the user\'s "passages per answer"; the compact prompt keeps its share of it', () => {
+    const many = sources(...Array.from({ length: 12 }, (_, i) => `Short passage number ${i}.`));
+    const count = (passagesPerAnswer: number, compact: boolean) =>
+      fitSourcesToBudget(many, { compact, passagesPerAnswer }).length;
+    // The default (6) behaves exactly as when nothing is passed: 6 and 4.
+    expect(count(6, false)).toBe(6);
+    expect(count(6, true)).toBe(4);
+    expect(count(3, false)).toBe(3);
+    expect(count(3, true)).toBe(2);
+    expect(count(10, false)).toBe(10);
+    expect(count(10, true)).toBe(7);
+    // Nonsense falls back to the standard budget instead of an empty or endless prompt.
+    expect(count(Number.NaN, false)).toBe(6);
+    expect(count(0, false)).toBe(1);
+    const text = userTurn('q', many, [], { compact: false, passagesPerAnswer: 9 });
+    expect(text.match(/<source /g)).toHaveLength(9);
+  });
+
+  it('never lets more passages outgrow the token budget', () => {
+    const big = sources(...Array.from({ length: 10 }, () => long(40)));
+    for (const compact of [false, true]) {
+      const budget = compact ? PROMPT_BUDGETS.compact : PROMPT_BUDGETS.standard;
+      const fitted = fitSourcesToBudget(big, { compact, passagesPerAnswer: 10 });
+      const total = fitted.reduce((sum, s) => sum + estimateTokens(s.content), 0);
+      expect(total).toBeLessThanOrEqual(budget.sourceTokens);
+      expect(fitted.length).toBeLessThan(10);
+      expect(fitSourcesToBudget(fitted, { compact, passagesPerAnswer: 10 })).toEqual(fitted);
+    }
+  });
 });
 
 describe('NOT_FOUND sentinel helpers', () => {

@@ -36,6 +36,7 @@ apps/api        Express 5 API + ingestion worker (TypeScript, ESM, Node ≥22)
   src/ml          local embeddings + cross-encoder reranker (@huggingface/transformers)
   src/llm         providers (anthropic, openai/xai/groq via Responses API, ollama) + fallback chain + circuit breaker
   src/rag         retrieval, query rewrite, prompts, answer orchestration, verification, extractive fallback
+  src/settings    per-user settings: own API keys + provider order, search settings (chunk size, overlap, top-k, depth)
   src/routes      HTTP routes;  src/jobs  durable job queue + worker loop
 apps/web        Next.js 16 (App Router) + Tailwind CSS v4 UI
 packages/shared Types-only API contract (no runtime values)

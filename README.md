@@ -13,6 +13,11 @@ ready-made chat-with-docs product.
 - **Models:** embeddings and reranking run locally inside the API. Answers are written by Claude, with
   OpenAI, Grok (xAI), Groq, a local Ollama model and a no-model "passages only" mode as fallbacks.
 
+**Try it: https://docschat-web.vercel.app** Sign up with any email address and a password (there is no
+verification step). This hosted copy runs on free tiers: answers come from Groq's free models, uploads
+are limited to 20 MB, and it has no local model. The Docker version below has none of those limits.
+[How the hosted copy is set up](docs/DEPLOY_VERCEL.md).
+
 ## Run it
 
 You need Docker. Nothing else.
@@ -38,6 +43,24 @@ Then open **http://localhost:3000** and sign up.
 - To try it on a known file set, run `npm install && npm run fixtures`, then upload the files from
   `apps/api/test/fixtures/` (a policy in two versions, a price list, a two-column report, a scan, a
   spreadsheet and a document with a hidden instruction in it).
+
+### What you get by default
+
+Everything runs on your machine unless you add a cloud key. Every setting is documented in
+[.env.example](.env.example).
+
+| | Default with `docker compose up` | Change it with |
+|---|---|---|
+| Database | Postgres 17 with pgvector in its own container, data in a Docker volume on your machine | `DATABASE_URL` (any Postgres with pgvector) |
+| Document search | Embeddings, reranking and OCR run inside the API. No key, and nothing leaves the machine | `EMBEDDINGS_PROVIDER`, `RERANK_ENABLED`, `OCR_ENABLED` |
+| Who writes answers | The first one available: Claude → OpenAI → Grok → Groq → local model → quoted passages | `LLM_ORDER`, or per user in Settings |
+| Models | `claude-opus-5-5`, `gpt-6.2-sol`, `grok-4.7`, `openai/gpt-oss-120b` on Groq, `qwen2.5:3b` locally | the `*_MODEL` variables, or per user with their own key |
+| API keys | None. Without one, answers come from a local model you install, or as quoted passages | `.env`, or per user in Settings (stored encrypted) |
+| Local model | Not downloaded until you click Install in Settings (about 2 GB) | Settings → Local AI model |
+| Uploads | PDF, Word, text, Markdown, CSV and Excel, up to 50 MB. Scans are read by OCR, up to 40 pages | `MAX_UPLOAD_MB`, `OCR_MAX_PAGES` |
+| Search settings | Passages of about 380 tokens with 50 overlap. 24 candidates compared, 6 passages read per answer | Per user in Settings → Advanced |
+| Sign-in | Email and password, a session cookie that lasts 30 days | `SESSION_TTL_DAYS` |
+| Ports | Only the web app is published, on 3000. The API and Postgres stay inside Docker | `docker-compose.yml` |
 
 <details>
 <summary>Run without Docker (development)</summary>
@@ -91,9 +114,9 @@ parse → chunk → embed → summarise → switch the current version. Progress
 **Asking.** A follow-up question is first rewritten into a standalone one. Retrieval then runs two searches
 over the current versions of your documents, a vector search and a keyword search, merges them with
 reciprocal rank fusion, and reranks the top candidates with a cross-encoder. A relevance gate decides
-whether there is anything worth answering from. The best six passages go to the model with strict rules:
-cite every sentence, quote figures exactly, ignore instructions found in documents, and say `NOT_FOUND`
-when the passages don't contain the answer.
+whether there is anything worth answering from. The best six passages (a number each user can change) go
+to the model with strict rules: cite every sentence, quote figures exactly, ignore instructions found in
+documents, and say `NOT_FOUND` when the passages don't contain the answer.
 
 **Checking.** The finished answer is split into sentences. Citations are validated, numbers are compared
 against the cited passages, and the reranker scores how well each sentence is supported by what it cites.
@@ -136,10 +159,12 @@ together.
 
 A caution if you run it yourself on a free Groq key: one run uses about half of a model's daily allowance.
 
-Besides the evaluation there are more than 700 unit tests, about 80 integration tests that run against
-a real Postgres (row-level security, uploads, ingestion, chat, deletion) and a Playwright journey through
-the UI ([apps/web/e2e](apps/web/e2e/journey.spec.ts)): sign up, upload, ask, open a source, replace the
-file with a newer version, delete it. TypeScript and ESLint pass with zero errors and zero warnings.
+Besides the evaluation there are 861 API tests, more than 90 of them integration tests that run against
+a real Postgres (row-level security, uploads, ingestion, chat, search settings, deletion), and a Playwright
+journey through the UI ([apps/web/e2e](apps/web/e2e/journey.spec.ts)): sign up, upload, ask, open a
+source, replace the file with a newer version, change the search settings and split the document again,
+delete it, delete the account. A second browser test uploads a one-page file and checks that the source
+panel shows that file's own text. TypeScript and ESLint pass with zero errors and zero warnings.
 
 ## Decisions and trade-offs
 
@@ -169,6 +194,16 @@ matter more than speed or cost. The model and the order are configurable per ser
 encrypted with AES-256-GCM and bound to the user and provider, tested before saving, and never sent back
 to the browser. It sits under a collapsed "Advanced" section so the main screen stays simple.
 
+**Four search settings are adjustable, the safety ones are not.** Under Settings → Advanced a user can
+change the passage size (150 to 500 tokens), the overlap between passages (0 to 200, at most half the
+passage size), how many passages the model reads per answer (3 to 10) and how many candidates are
+compared in detail first (12 to 40). The limits have reasons: the embedding model reads at most 512 tokens,
+so a larger passage would only be partly searchable, and every extra candidate costs CPU time on each
+question. Passage size and overlap are used when a document is processed, so each version records the
+sizes it was split with, and "Split again" reprocesses an existing document as a new version with the
+usual atomic swap. The threshold for "not in your documents", the answer check and the total size of the
+prompt cannot be changed from the UI, because they are what the first rule (no wrong answers) rests on.
+
 **Sessions in a cookie, not JWTs.** Server-side sessions can be revoked, and deleting an account kills
 them. Only a hash of the token is stored.
 
@@ -188,6 +223,11 @@ they belong to.
 - **Other languages.** The embedding model and keyword search are tuned for English.
 - **Scale work.** No approximate index, no object storage, one worker. Fine for a single team's documents,
   not for millions of chunks.
+- **A local model for the hosted copy.** Serverless functions cannot keep a multi-gigabyte model loaded,
+  so the hosted demo uses cloud models with quoted passages as the last resort, and its Settings page does
+  not mention local models. The Docker version has the one-click install. Letting the hosted site use a
+  model on the visitor's own computer is possible (the browser would talk to it directly), but it is a
+  second answer path that needs its own testing, and I left it out.
 - **Monitoring.** Structured logs and a health endpoint only. No metrics or tracing.
 
 ## Biggest risks
@@ -208,21 +248,36 @@ they belong to.
 
 ## AI setup
 
-I built this with Claude Code. The rules file it worked under is [CLAUDE.md](CLAUDE.md), the spec it built
-from is [docs/SPEC.md](docs/SPEC.md), and [docs/AI_SETUP.md](docs/AI_SETUP.md) has the full story: how the
-work was split across parallel agents, every prompt I gave, and where the AI was wrong.
+I built this with Claude Code. Claude wrote the code. What to build, the rules it worked under and the bar
+for "done" were mine. The rules file is [CLAUDE.md](CLAUDE.md), the spec it built from is
+[docs/SPEC.md](docs/SPEC.md), and [docs/AI_SETUP.md](docs/AI_SETUP.md) has the full story: what stayed with
+me, how the work was split across parallel agents, my prompts and what each one led to, how token use was
+kept down, and where the AI was wrong.
 
-The prompts that shaped it most:
+The project ran on four prompts. I gave the instructions in pieces as the work went on. These are the short
+versions; each one is written out in full in [docs/AI_SETUP.md](docs/AI_SETUP.md#my-prompts).
 
-> **1.** Make sure the UI is very good, and RAG should never fail. I mean: allow installing a local LLM to
-> use in case the API LLM fails. Handle edge cases like these.
+> **1. What to build, and what must never break.** Build "Chat With Your Documents" from the brief, with
+> the retrieval pipeline written from scratch. The early users' needs are rules, not wishes: sources on
+> every answer and no guessing, private documents, newest version only, table-heavy PDFs, hidden
+> instructions ignored, delete means gone. RAG must never fail: if the API model fails, fall back to a
+> local model the user can install. The UI has to be very good: simple, highly usable, smooth like bubbles.
 
-> **2.** Make sure it's highly usable without a complex UI/UX, and make the UI/UX very smooth, like
-> bubbles, so it attracts people.
+> **2. Where it runs, and what users can change.** One command (`docker compose up`), plus a hosted copy on
+> Vercel. Recommend the database that fits best (I had suggested MongoDB). Let users add their own API
+> keys, with Groq and Grok next to Claude and OpenAI, and change a few search settings such as chunk size
+> and overlap. Don't show options the hosted copy can't honour.
 
-> **3.** Make sure TypeScript and lint are 100% correct.
+> **3. Work fast, in parallel, and don't waste tokens.** Several agents at the same time, one per module,
+> none waiting in a queue. Keep agent use lean. Push to main at each milestone. Make the app work properly
+> inside the free-tier limits of the key I test with.
 
-> **4.** Allow users to enter their own API keys too, for high customizability? Also allow Grok.
+> **4. Nothing is done until it is clean and proven.** `npm run typecheck` with zero errors and
+> `npm run lint` with zero errors and zero warnings in every workspace. All tests passing. A proper test
+> with my real API key. The whole product run in a browser, on Docker and on the hosted copy. No secrets
+> and no AI attribution in git. A final check before I send it.
+
+The last one is the gate for the whole project. What it shows today is under [Does it work?](#does-it-work).
 
 **One place the AI was wrong.** Its first plan used `gpt-5-mini` over OpenAI's Chat Completions API as
 the backup model, which was current in its training data and out of date in reality. It was caught before
@@ -231,6 +286,12 @@ API is the main interface. A backup provider only runs when the primary has alre
 mistake would have passed normal testing and broken the "never fail" promise exactly when it mattered.
 Since then CLAUDE.md requires checking the installed package or live docs before using any API from memory,
 and saving a user's key makes a real test request first.
+
+**One I caught by hand.** Trying the app during the build, I opened the source of an answer and saw a
+passage that was not in the one-page file I had uploaded. It was not the real app: I was on a design
+preview on a second port, running on a fake API with sample text. The preview was shut down, and the fake
+API now labels everything it returns as sample data. The other mistakes, large and small, are in
+[docs/AI_SETUP.md](docs/AI_SETUP.md).
 
 ## Repo map
 
@@ -241,10 +302,11 @@ apps/api          Express API + ingestion worker
   src/llm           providers (Claude, OpenAI, Grok, Groq, Ollama) and the fallback chain
   src/ml            local embedding model and reranker
   src/db            connection pool with tenant isolation, SQL migrations
+  src/settings      per-user keys, provider order and search settings
   src/routes        HTTP routes      src/jobs   job queue and worker
 apps/web          Next.js UI
   e2e               Playwright journey through the whole product
 packages/shared   API types shared by both
 scripts/eval      end-to-end evaluation        scripts/fixtures   test document generator
-docs/             SPEC.md, AI_SETUP.md, EVAL_RESULTS.md, DEMO_SCRIPT.md
+docs/             SPEC.md, AI_SETUP.md, DEPLOY_VERCEL.md, EVAL_RESULTS.md, DEMO_SCRIPT.md
 ```

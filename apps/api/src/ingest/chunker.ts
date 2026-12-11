@@ -29,9 +29,11 @@ import type {
  * ============================================================================================== */
 
 const CHARS_PER_TOKEN = 4;
-const DEFAULT_TARGET_TOKENS = 380;
-const DEFAULT_MAX_TOKENS = 600;
-const DEFAULT_OVERLAP_TOKENS = 50;
+/**
+ * Sizes used when ChunkOptions leaves them out. Exported so the per-user search settings
+ * (src/settings/rag-settings.ts) take their defaults from here and cannot drift.
+ */
+export const CHUNK_DEFAULTS = { targetTokens: 380, maxTokens: 600, overlapTokens: 50 } as const;
 /** Trailing chunks below this size merge into the previous chunk of the same section. */
 const TINY_TOKENS = 60;
 /** maxTokens below this cannot hold a table header plus one row; smaller values are raised to it. */
@@ -63,9 +65,12 @@ function wholeNumber(value: number | undefined, fallback: number): number {
 }
 
 function resolveLimits(opts: ChunkOptions): Limits {
-  const max = Math.max(MIN_MAX_TOKENS, wholeNumber(opts.maxTokens, DEFAULT_MAX_TOKENS));
-  const target = Math.min(max, Math.max(8, wholeNumber(opts.targetTokens, DEFAULT_TARGET_TOKENS)));
-  const overlap = Math.min(Math.floor(target / 2), Math.max(0, wholeNumber(opts.overlapTokens, DEFAULT_OVERLAP_TOKENS)));
+  const max = Math.max(MIN_MAX_TOKENS, wholeNumber(opts.maxTokens, CHUNK_DEFAULTS.maxTokens));
+  const target = Math.min(max, Math.max(8, wholeNumber(opts.targetTokens, CHUNK_DEFAULTS.targetTokens)));
+  const overlap = Math.min(
+    Math.floor(target / 2),
+    Math.max(0, wholeNumber(opts.overlapTokens, CHUNK_DEFAULTS.overlapTokens)),
+  );
   return { target, max, overlap, tiny: Math.min(TINY_TOKENS, Math.floor(target / 4)) };
 }
 

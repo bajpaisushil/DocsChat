@@ -120,22 +120,8 @@ export function LocalModelCard({ status }: { status: SystemStatusDTO }) {
   const setActive = useSetActiveLocalModel();
   const local = status.localLlm;
 
-  if (!local.enabled) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Cpu className="size-5 text-ink-400" /> Local AI model
-          </CardTitle>
-          <CardDescription>
-            This installation can&apos;t run an AI model on its own server, so answers use the cloud engines above (or
-            passages only).
-          </CardDescription>
-        </CardHeader>
-        <CardContent />
-      </Card>
-    );
-  }
+  // A deployment that cannot run a local model (e.g. serverless hosting) shows nothing about one.
+  if (!local.enabled) return null;
 
   const installed = new Set(local.installedModels);
   const install = (option: LocalModelOption) =>
@@ -259,6 +245,8 @@ export function PrivacyCard({ user, status }: { user: UserDTO; status: SystemSta
   const localOnly = user.privacyMode === "local_only";
   const local = status?.localLlm;
   const hasLocalModel = !!local && local.enabled && local.reachable && local.installedModels.includes(local.activeModel);
+  // Where no local model can run, the mode still keeps text away from cloud AI: answers are passages.
+  const noLocalModelHere = local?.enabled === false;
 
   return (
     <Card>
@@ -271,10 +259,11 @@ export function PrivacyCard({ user, status }: { user: UserDTO; status: SystemSta
             Local-only mode
           </label>
           <p id="privacy-help" className="mt-1 text-sm leading-relaxed text-ink-500">
-            Never send document text to cloud AI. Answers come from the local model on this server, or as passages
-            only.
+            {noLocalModelHere
+              ? "Never send document text to cloud AI. Answers then show the most relevant passages from your documents, quoted as they are."
+              : "Never send document text to cloud AI. Answers come from the local model on this server, or as passages only."}
           </p>
-          {localOnly && !hasLocalModel ? (
+          {localOnly && !hasLocalModel && !noLocalModelHere ? (
             <p className="mt-2.5 rounded-xl bg-amber-50/80 px-3 py-2 text-[13px] text-amber-900">
               No local model is ready yet, so answers will show the most relevant passages until you install one.
             </p>

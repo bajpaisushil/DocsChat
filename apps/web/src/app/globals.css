@@ -326,6 +326,112 @@
 }
 
 /* ------------------------------------------------------------------------------------------
+ * Slider: a native <input type="range"> drawn as a pill track with a round thumb.
+ * Set --range-fill on the input (0 to 1: how far along the value is) to paint the filled part.
+ * WebKit and Firefox name the parts differently, and a selector list with a name the browser
+ * doesn't know is dropped whole, so each part gets its own rule.
+ * ---------------------------------------------------------------------------------------- */
+@layer components {
+  .range-slider {
+    --range-thumb: 1.25rem;
+    --range-track: 0.5rem;
+    /* The filled part ends under the centre of the thumb. */
+    --range-fill-end: calc(var(--range-thumb) / 2 + var(--range-fill, 0) * (100% - var(--range-thumb)));
+    --range-track-paint:
+      linear-gradient(to right, transparent var(--range-fill-end), var(--color-ink-200) var(--range-fill-end)),
+      linear-gradient(90deg, #6366f1 0%, #7c5cf3 48%, #a259f2 100%);
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    width: 100%;
+    height: var(--range-thumb);
+    margin: 0;
+    border-radius: 9999px;
+    background: transparent;
+    cursor: pointer;
+    transition: opacity 200ms var(--ease-smooth);
+  }
+  .range-slider:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+
+  .range-slider::-webkit-slider-runnable-track {
+    height: var(--range-track);
+    border-radius: 9999px;
+    background: var(--range-track-paint);
+  }
+  .range-slider::-moz-range-track {
+    height: var(--range-track);
+    border-radius: 9999px;
+    background: var(--range-track-paint);
+  }
+
+  .range-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    box-sizing: border-box;
+    width: var(--range-thumb);
+    height: var(--range-thumb);
+    /* WebKit lines the thumb up with the top of the track; Firefox centres it by itself. */
+    margin-top: calc((var(--range-track) - var(--range-thumb)) / 2);
+    border: 2px solid var(--color-brand-500);
+    border-radius: 9999px;
+    background: white;
+    box-shadow: 0 2px 6px rgb(37 26 80 / 0.25);
+  }
+  .range-slider::-moz-range-thumb {
+    box-sizing: border-box;
+    width: var(--range-thumb);
+    height: var(--range-thumb);
+    border: 2px solid var(--color-brand-500);
+    border-radius: 9999px;
+    background: white;
+    box-shadow: 0 2px 6px rgb(37 26 80 / 0.25);
+  }
+
+  .range-slider:enabled:hover::-webkit-slider-thumb {
+    box-shadow:
+      0 2px 6px rgb(37 26 80 / 0.25),
+      0 0 0 6px rgb(126 102 242 / 0.16);
+  }
+  .range-slider:enabled:hover::-moz-range-thumb {
+    box-shadow:
+      0 2px 6px rgb(37 26 80 / 0.25),
+      0 0 0 6px rgb(126 102 242 / 0.16);
+  }
+  .range-slider:enabled:active::-webkit-slider-thumb {
+    transform: scale(1.12);
+  }
+  .range-slider:enabled:active::-moz-range-thumb {
+    transform: scale(1.12);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .range-slider::-webkit-slider-thumb {
+      transition:
+        transform 160ms var(--ease-spring),
+        box-shadow 160ms var(--ease-smooth);
+    }
+    .range-slider::-moz-range-thumb {
+      transition:
+        transform 160ms var(--ease-spring),
+        box-shadow 160ms var(--ease-smooth);
+    }
+  }
+
+  /* Forced colours drop the painted track, so outline it. */
+  @media (forced-colors: active) {
+    .range-slider::-webkit-slider-runnable-track {
+      border: 1px solid CanvasText;
+    }
+    .range-slider::-moz-range-track {
+      border: 1px solid CanvasText;
+    }
+  }
+}
+
+/* ------------------------------------------------------------------------------------------
  * Answer markdown. Rendered without raw HTML, images or links (documents are untrusted).
  * ---------------------------------------------------------------------------------------- */
 @layer components {

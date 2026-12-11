@@ -180,6 +180,52 @@ export async function deleteVersion(tx: TenantTx, documentId: string, versionId:
   if (!remaining.rowCount) await deleteDocument(tx, documentId);
 }
 
+/**
+ * Processes the current version's stored file again, as a new version of the same document, so a
+ * changed passage size or overlap can be applied without uploading the file again (an identical
+ * upload is rejected as a duplicate). Nothing changes for answers until the new version is ready:
+ * the usual swap then retires the old version and deletes its passages in one transaction.
+ */
+export async function reprocessDocument(tx: TenantTx, documentId: string): Promise<void> {
+  const doc = await tx.query<{ current_version_id: string | null }>(
+    'SELECT current_version_id FROM documents WHERE id = $1 FOR UPDATE',
+    [documentId],
+  );
+  const docRow = doc.rows[0];
+  if (!docRow) throw notFound('Document');
+  const busy = await tx.query(
+    `SELECT 1 FROM document_versions
+      WHERE document_id = $1 AND status IN ('queued', 'processing') LIMIT 1`,
+    [documentId],
+  );
+  if (busy.rowCount) {
+    throw conflict('A version of this document is still being processed. Try again when it is ready.');
+  }
+  if (!docRow.current_version_id) {
+    throw conflict('This document has no processed version to split again. Upload it again instead.');
+  }
+  const created = await tx.query<{ id: string }>(
+    `INSERT INTO document_versions
+       (user_id, document_id, version_number, filename, mime_type, file_kind, size_bytes, sha256, status, stage, progress)
+     SELECT v.user_id, v.document_id,
+            (SELECT COALESCE(MAX(n.version_number), 0) + 1 FROM document_versions n WHERE n.document_id = v.document_id),
+            v.filename, v.mime_type, v.file_kind, v.size_bytes, v.sha256, 'queued', 'queued', 0
+       FROM document_versions v
+      WHERE v.id = $1 AND v.document_id = $2
+     RETURNING id`,
+    [docRow.current_version_id, documentId],
+  );
+  const versionId = created.rows[0]?.id;
+  if (!versionId) throw notFound('Document');
+  await tx.query(
+    `INSERT INTO file_parts (version_id, user_id, part_no, data)
+     SELECT $2, user_id, part_no, data FROM file_parts WHERE version_id = $1`,
+    [docRow.current_version_id, versionId],
+  );
+  await tx.query('INSERT INTO jobs (user_id, version_id) VALUES ($1, $2)', [tx.userId, versionId]);
+  await tx.query('UPDATE documents SET updated_at = now() WHERE id = $1', [documentId]);
+}
+
 /** failed → queued with a fresh job (chunks from an earlier attempt are reused). */
 export async function retryVersion(tx: TenantTx, documentId: string, versionId: string): Promise<void> {
   const { rows } = await tx.query<{ status: string }>(

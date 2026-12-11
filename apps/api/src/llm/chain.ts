@@ -760,7 +760,10 @@ class FallbackChain implements LlmChain {
   }
 
   async status(opts: Omit<ChainOptions, 'signal'>): Promise<ProviderStatusDTO[]> {
-    const rows = await Promise.all(this.resolve(opts).map((candidate) => this.describe(candidate, opts)));
+    // A local model this deployment cannot run (e.g. serverless hosting) is not an option the
+    // user has, so it is left out instead of being listed as "not set up".
+    const candidates = this.resolve(opts).filter((candidate) => !(candidate.isLocal && !candidate.provider));
+    const rows = await Promise.all(candidates.map((candidate) => this.describe(candidate, opts)));
 
     // The first cloud provider that can answer is the primary (or, when none can right now, the
     // first one that is set up); the other cloud providers back it up.
@@ -792,7 +795,7 @@ class FallbackChain implements LlmChain {
       detail = 'Off while local-only mode is on: document text is never sent to a cloud AI.';
     } else if (!provider) {
       state = 'not_configured';
-      detail = id === 'ollama' ? 'Local models are turned off on this server.' : 'No API key configured.';
+      detail = 'No API key configured.';
     } else {
       const available = await this.availability(provider);
       const breaker = this.breaker.inspect(candidate.breakerKey);

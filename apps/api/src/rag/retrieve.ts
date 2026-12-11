@@ -439,9 +439,12 @@ async function rankCandidates(
     byId.set(row.id, candidate);
   }
 
+  const topK = Math.max(1, Math.floor(params.topK ?? RETRIEVAL_TUNING.topK));
+  // Never rerank fewer candidates than the passages asked for.
+  const fusedLimit = Math.max(topK, Math.floor(params.fusedLimit ?? RETRIEVAL_TUNING.fusedLimit));
   const fused = reciprocalRankFusion([vectorRows.map((r) => r.id), keywordRows.map((r) => r.id)]).slice(
     0,
-    RETRIEVAL_TUNING.fusedLimit,
+    fusedLimit,
   );
   const candidates: Candidate[] = [];
   for (const { id, score } of fused) {
@@ -465,7 +468,7 @@ async function rankCandidates(
     );
   }
 
-  const selected = selectDistinct(ordered, Math.max(1, params.topK ?? RETRIEVAL_TUNING.topK));
+  const selected = selectDistinct(ordered, topK);
   const confidence = assessConfidence({
     candidateCount: candidates.length,
     bestRerank: logits && logits.length ? Math.max(...logits) : null,

@@ -692,6 +692,20 @@ describe('status()', () => {
     ]);
   });
 
+  it('leaves the local model out entirely on a deployment that cannot run one', async () => {
+    // makeProvider returns null for Ollama when local models are disabled (e.g. serverless hosting).
+    const { chain } = setup({ anthropic: fakeProvider('anthropic') });
+
+    const status = await chain.status(STANDARD);
+
+    expect(status.map((row) => row.id)).toEqual(['anthropic', 'openai', 'xai', 'groq', 'extractive']);
+    expect(status.some((row) => row.role === 'local')).toBe(false);
+    // Also when the user is in local-only mode: nothing local is promised.
+    const localOnly = await chain.status({ privacyMode: 'local_only' });
+    expect(localOnly.map((row) => row.id)).toEqual(['anthropic', 'openai', 'xai', 'groq', 'extractive']);
+    expect(localOnly.slice(0, 4).every((row) => row.state === 'disabled_by_privacy')).toBe(true);
+  });
+
   it("reports whose key each provider uses and follows the user's order", async () => {
     const { chain } = setup({ anthropic: fakeProvider('anthropic'), openai: fakeProvider('openai') });
 

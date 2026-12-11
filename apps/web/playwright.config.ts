@@ -8,7 +8,7 @@ export default defineConfig({
   testDir: "./e2e",
   // One journey that uploads, waits for ingestion and asks several questions. With a free-tier
   // model each answer may wait out a per-minute rate limit, so the budget is generous.
-  timeout: 12 * 60_000,
+  timeout: 15 * 60_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,
   workers: 1,

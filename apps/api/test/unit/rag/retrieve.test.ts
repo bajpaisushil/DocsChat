@@ -325,6 +325,39 @@ describe('retrieve (fake transaction)', () => {
     expect(result.chunks.map((c) => c.chunkId)).toEqual(['c1', 'c3']);
   });
 
+  it('compares only fusedLimit candidates in detail, but never fewer than topK', async () => {
+    const texts = [NOTICE, RENT, PETS, 'Parking is in bay 14.', 'Keys are returned on the last day.', 'The deposit is $2,400.'];
+    const vector = texts.map((text, i) => ({ ...row(`c${i + 1}`, text, { chunk_index: i * 3 }), cosine: 0.9 - i * 0.05 }));
+    const run = async (params: { topK?: number; fusedLimit?: number }) => {
+      const reranker = new FakeReranker();
+      const result = await retrieve(
+        fakeTx({ vector }),
+        { query: 'notice to end the lease', documentIds: null, ...params },
+        { embedder: new FakeEmbedder(), reranker },
+      );
+      return { result, reranked: reranker.calls.at(-1)?.passages.length ?? 0 };
+    };
+
+    const shallow = await run({ topK: 2, fusedLimit: 3 });
+    expect(shallow.result.candidateCount).toBe(3);
+    expect(shallow.reranked).toBe(3);
+    expect(shallow.result.chunks).toHaveLength(2);
+
+    const deep = await run({ topK: 2, fusedLimit: 6 });
+    expect(deep.result.candidateCount).toBe(6);
+    expect(deep.reranked).toBe(6);
+
+    // Asking for 5 passages with a depth of 2 still compares 5 candidates.
+    const floor = await run({ topK: 5, fusedLimit: 2 });
+    expect(floor.result.candidateCount).toBe(5);
+    expect(floor.result.chunks).toHaveLength(5);
+
+    // Left out, both fall back to the tuning defaults (all 6 candidates fit inside them).
+    const byDefault = await run({});
+    expect(byDefault.result.candidateCount).toBe(6);
+    expect(byDefault.result.chunks).toHaveLength(6);
+  });
+
   it('maps flags and table chunks', async () => {
     const tx = fakeTx({
       vector: [

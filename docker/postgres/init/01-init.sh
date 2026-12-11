@@ -22,9 +22,12 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<-EOSQL
   GRANT docschat_app TO ${APP_USER};
   CREATE DATABASE docschat OWNER ${APP_USER};
   CREATE DATABASE docschat_test OWNER ${APP_USER};
+  CREATE DATABASE docschat_test_rag OWNER ${APP_USER};
 EOSQL
 
-for db in docschat docschat_test; do
+# docschat_test and docschat_test_rag are only used by the test suites (two vitest projects that
+# must not share tables); they stay empty in a normal installation.
+for db in docschat docschat_test docschat_test_rag; do
   psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$db" <<-EOSQL
     CREATE EXTENSION IF NOT EXISTS vector;
 EOSQL

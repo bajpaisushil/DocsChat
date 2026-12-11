@@ -12,6 +12,7 @@ const TABLES = [
   'documents',
   'user_api_keys',
   'user_ai_settings',
+  'user_rag_settings',
   'sessions',
   'users',
   'app_settings',

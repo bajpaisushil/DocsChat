@@ -44,6 +44,8 @@ export interface RetrieveParams {
   documentIds: string[] | null;
   /** Final number of passages (default 6). */
   topK?: number;
+  /** Fused candidates compared in detail by the reranker (default 24; never fewer than topK). */
+  fusedLimit?: number;
   signal?: AbortSignal;
 }
 
@@ -81,7 +83,17 @@ export interface AnswerInput {
   /** Oldest first; at most the last 3 exchanges. */
   history: PriorTurn[];
   documentIds: string[] | null;
+  /** The user's search settings for this question; the defaults when omitted. */
+  search?: AnswerSearchOptions;
   signal: AbortSignal;
+}
+
+/** The two per-question search settings (see src/settings/rag-settings.ts for their limits). */
+export interface AnswerSearchOptions {
+  /** Passages the model reads ("top k"). */
+  passagesPerAnswer: number;
+  /** Candidates compared in detail before the best are kept. */
+  searchDepth: number;
 }
 
 export type AnswerEvent =

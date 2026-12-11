@@ -12,6 +12,7 @@ import { sigmoid } from '../ml/types.js';
 import { AllProvidersFailedError } from '../llm/types.js';
 import type { AnswerResult, SourcePassage } from '../rag/types.js';
 import { loadUserLlmOptions } from '../settings/ai-settings.js';
+import { loadRagValues } from '../settings/rag-settings.js';
 import {
   DEFAULT_CONVERSATION_TITLE,
   assertDocumentsExist,
@@ -265,7 +266,10 @@ async function streamAnswer(
     await loadMessage(tx, prepared.userMessageId),
     await buildHistory(tx, conversationId, prepared.userMessageId),
   ]);
-  const llm = await loadUserLlmOptions(user.id, user.privacyMode);
+  const [llm, searchSettings] = await Promise.all([
+    loadUserLlmOptions(user.id, user.privacyMode),
+    loadRagValues(user.id),
+  ]);
 
   const sse = openSse<ChatStreamEvent>(req, res);
   sse.send({ type: 'user_message', message: userMessage });
@@ -286,6 +290,10 @@ async function streamAnswer(
         question: prepared.question,
         history,
         documentIds: prepared.documentIds,
+        search: {
+          passagesPerAnswer: searchSettings.passagesPerAnswer,
+          searchDepth: searchSettings.searchDepth,
+        },
         signal: sse.signal,
       },
       { chain: deps.chain, embedder: deps.embedder, reranker: deps.reranker },

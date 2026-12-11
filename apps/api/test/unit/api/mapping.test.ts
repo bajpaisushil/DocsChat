@@ -22,6 +22,8 @@ function version(n: number, status: VersionRow['status'], id = `v${n}`): Version
     page_count: 3,
     chunk_count: 4,
     warnings: [{ code: 'tables_detected', message: 'Found 1 table.' }, { bogus: true }],
+    chunk_tokens: null,
+    chunk_overlap_tokens: null,
     created_at: at,
     processed_at: null,
     superseded_at: null,
@@ -49,6 +51,18 @@ describe('toDocumentDTO', () => {
     const dto = toDocumentDTO({ ...doc, current_version_id: null }, [version(1, 'queued', 'v1')]);
     expect(dto.current).toBeNull();
     expect(dto.pending?.status).toBe('queued');
+  });
+
+  it('reports the sizes a version was split with, and null when they were not recorded', () => {
+    const split = { ...version(2, 'ready'), chunk_tokens: 260, chunk_overlap_tokens: 40 };
+    const dto = toDocumentDTO(doc, [version(1, 'superseded'), split]);
+    expect(dto.current?.chunking).toEqual({ chunkTokens: 260, chunkOverlapTokens: 40 });
+
+    const older = toDocumentDTO({ ...doc, current_version_id: 'v1' }, [version(1, 'ready')]);
+    expect(older.current?.chunking).toBeNull();
+    // Half a record is treated as no record.
+    const half = toDocumentDTO(doc, [{ ...version(2, 'ready'), chunk_tokens: 260 }]);
+    expect(half.current?.chunking).toBeNull();
   });
 });
 

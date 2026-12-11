@@ -16,6 +16,7 @@ import {
   testProviderKey,
   testProviderKeySchema,
 } from '../settings/ai-settings.js';
+import { getRagSettings, ragSettingsSchema, resetRagSettings, saveRagSettings } from '../settings/rag-settings.js';
 
 function providerParam(value: string | string[] | undefined): CloudProviderId {
   if (typeof value !== 'string' || !isCloudProvider(value)) throw notFound('Provider');
@@ -58,6 +59,25 @@ export function settingsRouter(deps: Pick<AppDeps, 'chain' | 'suggestedModels'>,
     const { order } = parseBody(orderBody, req.body);
     await saveProviderOrder(user.id, order);
     res.json(await getAiSettings(user.id, deps.suggestedModels));
+  });
+
+  // Search settings: passage size and overlap (used when a document is processed), passages per
+  // answer and search depth (used on the next question).
+  router.get('/rag', async (req, res) => {
+    const user = getUser(req);
+    res.json(await getRagSettings(user.id));
+  });
+
+  router.put('/rag', async (req, res) => {
+    const user = getUser(req);
+    const input = parseBody(ragSettingsSchema, req.body);
+    res.json(await saveRagSettings(user.id, input));
+  });
+
+  router.delete('/rag', async (req, res) => {
+    const user = getUser(req);
+    await resetRagSettings(user.id);
+    res.status(204).end();
   });
 
   return router;

@@ -141,10 +141,21 @@ export interface VersionDTO {
   error: string | null;
   pageCount: number | null;
   chunkCount: number | null;
+  /**
+   * The passage size and overlap this version was split with (the user's search settings at the
+   * time it was processed). null until it has been split, and for versions processed before the
+   * sizes were recorded.
+   */
+  chunking: VersionChunkingDTO | null;
   warnings: DocumentWarning[];
   createdAt: ISODate;
   processedAt: ISODate | null;
   supersededAt: ISODate | null;
+}
+
+export interface VersionChunkingDTO {
+  chunkTokens: number;
+  chunkOverlapTokens: number;
 }
 
 export interface DocumentDTO {
@@ -179,6 +190,15 @@ export interface MatchDocumentResponse {
   /** A document whose name suggests this file is a newer version of it. */
   versionCandidate: DocumentDTO | null;
 }
+
+/*
+ * POST /api/documents/:id/reprocess -> DocumentDTO
+ * Splits the current version's file again with the user's current search settings, as a new
+ * version of the same document (nothing is uploaded; uploading the identical file again is
+ * rejected as a duplicate). Answers keep coming from the current version until the new one is
+ * ready. 409 `conflict` while a version of the document is still being processed, or when no
+ * version is ready yet.
+ */
 
 /* ------------------------------------------------------------------------------------------------
  * Uploads (chunked, so they work behind 4.5 MB serverless body limits)
@@ -484,3 +504,45 @@ export interface TestProviderKeyResponse {
 export interface UpdateAiOrderRequest {
   order: LlmProviderId[];
 }
+
+/* ------------------------------------------------------------------------------------------------
+ * Per-user search settings — the few retrieval variables a user may tune (Settings → Advanced)
+ *   GET    /api/settings/rag    -> RagSettingsDTO
+ *   PUT    /api/settings/rag    UpdateRagSettingsRequest -> RagSettingsDTO
+ *   DELETE /api/settings/rag    -> 204 (back to the defaults)
+ * Sizes are in estimated tokens (about four characters each). Passage size and overlap are used
+ * when a document is processed, so they apply to uploads from then on; the other two apply to
+ * the next question. The "not in your documents" threshold is deliberately not adjustable.
+ * ---------------------------------------------------------------------------------------------- */
+
+export interface RagSettingsValues {
+  /** Target size of a passage ("chunk size"). */
+  chunkTokens: number;
+  /** Prose repeated from the end of one passage at the start of the next ("overlap"). */
+  chunkOverlapTokens: number;
+  /** Passages the AI reads for each question ("top k"). */
+  passagesPerAnswer: number;
+  /** Candidate passages compared in detail (reranked) before the best are kept. */
+  searchDepth: number;
+}
+
+export type RagSettingKey = keyof RagSettingsValues;
+
+export interface RagSettingLimit {
+  min: number;
+  max: number;
+  step: number;
+}
+
+export interface RagSettingsDTO {
+  values: RagSettingsValues;
+  defaults: RagSettingsValues;
+  limits: Record<RagSettingKey, RagSettingLimit>;
+  /** Overlap may be at most this share of the passage size (0.5 = half). */
+  maxOverlapShare: number;
+  /** false = the defaults are in use. */
+  customized: boolean;
+}
+
+/** All four values are required; each must be a whole number inside its limits. */
+export type UpdateRagSettingsRequest = RagSettingsValues;
