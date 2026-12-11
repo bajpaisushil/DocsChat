@@ -1,5 +1,5 @@
 import type { ParsedBlock, TableBlock } from '../types.js';
-import { findColumnGutter, splitIntoFlows } from './columns.js';
+import { findColumnGutters, splitIntoFlows } from './columns.js';
 import { removePageFurniture } from './furniture.js';
 import { HEADING_SIZE_RATIO } from './headings.js';
 import { textLinesToBlocks } from './paragraphs.js';
@@ -94,8 +94,8 @@ interface OpenTable {
  * returns the table that ends this page (or null).
  */
 function layoutPage(page: PageLines, style: DocStyle, blocks: ParsedBlock[], carry: OpenTable | null): OpenTable | null {
-  const gutter = findColumnGutter(page.lines, page.width, style.bodySize);
-  const flows = splitIntoFlows(page.lines, gutter);
+  const gutters = findColumnGutters(page.lines, page.width, style.bodySize);
+  const flows = splitIntoFlows(page.lines, gutters);
   let open: OpenTable | null = null;
   let firstTextOnPage = true;
   flows.forEach((flow, flowIndex) => {

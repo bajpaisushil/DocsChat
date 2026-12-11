@@ -81,6 +81,19 @@ describe('verifyAnswer', () => {
     ]);
   });
 
+  it('reads a thin or no-break space inside a number as a thousands separator', async () => {
+    const [training] = sources('We trained the base models for a total of 100,000 steps or 12 hours.');
+    for (const space of ['\u202F', '\u00A0', '\u2009']) {
+      const out = await verifyAnswer(`The base model was trained for **100${space}000 steps**, about 12 hours [1].`, [training!], withoutReranker);
+      expect(out.verification.flagged, JSON.stringify(space)).toEqual([]);
+      expect(out.verification.status).toBe('verified');
+    }
+    // Still a different number when the digits differ.
+    const wrong = await verifyAnswer('The base model was trained for 300\u202F000 steps [1].', [training!], withoutReranker);
+    expect(wrong.verification.flagged[0]?.flags).toContain('number_not_in_source');
+    expect(wrong.verification.flagged[0]?.detail).toContain('“300\u202F000” does not appear in source [1]');
+  });
+
   it('mentions an uncited source that does contain the figure', async () => {
     const out = await verifyAnswer('The Gold plan costs $1,499 per year [1].', SOURCES, withoutReranker);
     const [flag] = out.verification.flagged;

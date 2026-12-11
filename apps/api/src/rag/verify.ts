@@ -70,8 +70,15 @@ interface Block {
   units: Unit[];
 }
 
+/**
+ * A thin or no-break space between digit groups ("100\u202F000") is a thousands separator. It has to
+ * survive the whitespace clean-up below, or the figure check reads two numbers, "100" and "000".
+ */
+const GROUP_SPACE_RE = /(?<=\d)[\u00A0\u202F\u2009](?=\d{3}(?!\d))/g;
+const GROUP_SPACE_HOLD = '\uE002';
+
 function cleanText(kind: UnitKind, text: string): string {
-  let t = text.replace(ANY_MARKER_RE, ' ');
+  let t = text.replace(ANY_MARKER_RE, ' ').replace(GROUP_SPACE_RE, GROUP_SPACE_HOLD);
   if (kind === 'row' || kind === 'header') {
     t = t
       .split('|')
@@ -84,6 +91,7 @@ function cleanText(kind: UnitKind, text: string): string {
     .replace(/\*\*|__|`/g, '')
     .replace(/\s+/g, ' ')
     .replace(/\s+([.,;:!?])/g, '$1')
+    .replaceAll(GROUP_SPACE_HOLD, '\u202F')
     .trim();
 }
 

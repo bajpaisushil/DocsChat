@@ -95,6 +95,12 @@ describe('buildLines / splitSegments', () => {
     expect(numbered.map((s) => s.text)).toEqual(['1.2 Scope']);
   });
 
+  it('does not join a lone marker to text far away on the same baseline (another column)', () => {
+    // A bullet in the first column of a three-column page, and a sentence of the third column.
+    const segs = splitSegments([run('•', 48, 100), run('amount on line 6.', 402, 100)]);
+    expect(segs.map((s) => s.text)).toEqual(['•', 'amount on line 6.']);
+  });
+
   it('records the dominant font size and font of a line', () => {
     const lines = buildLines([run('Big heading text', 72, 100, 14, 'Bold'), run('x', 300, 100, 8, 'F1')]);
     expect(lines[0]?.size).toBe(14);

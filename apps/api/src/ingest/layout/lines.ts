@@ -146,6 +146,9 @@ const SPACE_GAP_EM = 0.15;
 /** Baselines closer than this many ems belong to the same line. */
 const SAME_LINE_EM = 0.35;
 
+/** The widest tab stop, in ems, between a lone list marker and the text it belongs to. */
+const MARKER_TAB_EM = 6;
+
 /** A list marker or heading number standing alone (often followed by a tab stop). */
 const LONE_MARKER_RE = /^(?:[•●▪◦‣∙·○■□➢►✓✔*–—-]|\(?\d{1,3}[.)]|\d{1,3}(?:\.\d{1,3})+\.?|\(?[a-zA-Z][.)]|\(?[ivxlcdm]{1,6}[.)]|§+\s*\d+(?:\.\d+)*)$/;
 
@@ -274,9 +277,13 @@ export function splitSegments(runs: readonly TextRun[]): Segment[] {
   }
   if (current.length) groups.push(current);
   const segments = groups.map(makeSegment).filter((s) => s.text.length > 0);
-  // A lone list marker / heading number followed by a tab stop belongs to the text after it.
-  if (segments.length >= 2 && segments[0] && segments[1] && LONE_MARKER_RE.test(segments[0].text)) {
-    segments.splice(0, 2, mergeSegments(segments[0], segments[1]));
+  // A lone list marker / heading number followed by a tab stop belongs to the text after it. Only
+  // across a tab stop, though: on a multi-column page the next text on the same baseline can be a
+  // different column, and joining the two would glue a bullet to a stranger's sentence.
+  const marker = segments[0];
+  const after = segments[1];
+  if (marker && after && LONE_MARKER_RE.test(marker.text) && after.x0 - marker.x1 <= MARKER_TAB_EM * after.size) {
+    segments.splice(0, 2, mergeSegments(marker, after));
   }
   return segments;
 }
