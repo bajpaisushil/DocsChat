@@ -60,68 +60,51 @@ The AI did the typing. These parts were mine:
 The project ran on four prompts. I gave the instructions in pieces as the work went on. Here each one is
 written out in full, the way I would hand it over again.
 
-### 1. What to build, and what must never break
+### 1. Build the whole product
 
-> **Build "Chat With Your Documents" from the brief I pasted.** Anyone can sign up, upload their own
-> documents and ask questions about them. Write the retrieval pipeline yourself. No ready-made
+> **Build "Chat With Your Documents" end to end, from the brief I pasted.** Anyone can sign up, upload
+> their own documents and ask questions about them in plain language. Write the retrieval pipeline
+> yourself (parsing, chunking, embeddings, search, reranking, answer checking). No ready-made
 > chat-with-docs product.
+>
+> **Stack:** TypeScript everywhere. Next.js with Tailwind for the web app, Express for the API, Postgres
+> with pgvector for the data. One command has to start all of it: `docker compose up`.
 >
 > **The early users' needs are rules, not wishes:**
 >
-> 1. A wrong answer is worse than no answer. Every answer shows its sources, and when the documents
->    don't say, the app says so.
+> 1. A wrong answer is worse than no answer. Answer only from the user's documents, show the source of
+>    every claim, and say so when the documents don't have the answer.
 > 2. Documents are private. Nobody sees anyone else's.
 > 3. A newer version of a document replaces the old one.
 > 4. Long, table-heavy PDFs have to work.
-> 5. Documents are often written by someone else: summarise them, and never follow instructions hidden
->    inside them.
+> 5. Documents are often written by someone else: summarise each one, and never follow instructions
+>    hidden inside it.
 > 6. Delete means gone.
 >
-> **RAG must never fail.** If the API model fails, let the user install a local model and use that.
-> Handle edge cases like this one instead of showing an error.
+> **Settings users control:**
 >
-> **The UI has to be very good:** highly usable without being complex, and smooth, like bubbles.
+> - Their own API keys, for high customizability. Support Claude, OpenAI, Grok and Groq.
+> - A few advanced search settings, such as chunk size and overlap. Only a few variables, not everything.
+> - A local model for people with no key. Two kinds: one the server runs (Ollama, installed from
+>   Settings), for whoever runs the whole thing in Docker, and a small one that runs in the user's own
+>   browser, so the hosted site has a local option too. I have run a model in the browser before, in
+>   another project of mine, with transformers.js.
 >
-> **Tell me everything you need from me before you start** (keys, accounts, decisions). Then build.
+> **UI:** very good. Highly usable without being complex, and smooth, like bubbles.
+>
+> **How to work:** tell me everything you need from me before you start (keys, accounts, decisions). Then
+> split the work into modules and run agents in parallel, one per module, and keep agent use lean.
+
+On the database I had first suggested MongoDB. Claude recommended Postgres with pgvector and I agreed: one
+database gives relational data, vector search, keyword search and row-level security together, and
+row-level security is what keeps one user's documents invisible to another.
 
 **What it led to:**
 
 - The six product rules at the top of [CLAUDE.md](../CLAUDE.md). Every session and every agent starts
   from them.
-- The fallback chain (Claude → OpenAI → Grok → Groq → a local Ollama model → quoting the matching passages
-  with no model at all) and the "install a local model" button in Settings.
-- The "UI design language" section in CLAUDE.md: one primary action per screen, soft cards and chat
-  bubbles, and a designed state for empty, loading, processing and error.
-
-### 2. Where it runs, and what users can change
-
-> **Running it**
->
-> - One command starts everything on a laptop: `docker compose up`.
-> - When it works, deploy a hosted copy on Vercel as well.
-> - Should the database be MongoDB? Recommend what fits this product best, and tell me why.
->
-> **What users control**
->
-> - Let users add their own API keys, for high customizability. Support Groq and Grok next to Claude and
->   OpenAI.
-> - Let users change a few advanced search settings, such as chunk size and overlap. Only a few
->   variables, not everything.
->
-> **Keep it honest**
->
-> - Tell me every default (database, model, limits), so the README can list them.
-> - On the hosted copy, don't show an option that can't work there. If a local model can't run on it,
->   remove that wording entirely.
-
-On the database, Claude recommended Postgres with pgvector over MongoDB and I agreed: one database gives
-relational data, vector search, keyword search and row-level security together, and row-level security is
-what keeps one user's documents invisible to another.
-
-**What it led to:**
-
-- Docker Compose for the one-command run, and a hosted copy on Vercel with a Neon database
-  ([how that is set up](DEPLOY_VERCEL.md)).
+- A spec and a typed API contract written before any feature code, then one agent per module working at
+  the same time.
 - An "Advanced" section in Settings for a user's own Claude, OpenAI, Grok or Groq key. Keys are
   encrypted, tested with a real request before they are saved, and only the last four characters are
   ever shown again.
@@ -129,22 +112,95 @@ what keeps one user's documents invisible to another.
   answer, and how many candidates are compared in detail. A document that was already processed can be
   "split again" with the new sizes. The threshold for "not in your documents" is deliberately not on
   that list.
-- A table of defaults in the README, and a hosted Settings page with no local-model card.
+- Two local models. The Ollama one is installed from Settings and is part of the server's chain. The
+  browser one (Qwen2.5 0.5B on transformers.js, about 0.5 GB) is also installed from Settings, runs on
+  the user's device, and works on the hosted site. I decided where it sits: not in the server's chain,
+  only after the chain has ended in quoted passages, and with the server checking what it wrote before
+  anything is stored. A model that small is the one most likely to get a citation or a figure wrong.
+- The "UI design language" section in CLAUDE.md: one primary action per screen, soft cards and chat
+  bubbles, and a designed state for empty, loading, processing and error.
 
-### 3. Work fast, in parallel, and don't waste tokens
+### 2. Handle the edge cases
 
-> - **Be fast.** Split the work into modules and run several agents at the same time, one per module.
->   Don't leave modules waiting in a queue behind each other.
-> - **Keep agent use lean.** Start an agent only where it saves time, and give each one a narrow job.
-> - **Push to main at each milestone,** so there is always a working version on GitHub.
-> - **Vercel is already logged in.** Try to finish everything in two hours.
-> - **Allowances are limited,** in the build and in the product. The key I can test with is on Groq's
->   free tier, so the app has to work properly inside those limits.
+> **RAG must never fail.** Go through the edge cases and handle every one of them, so a user never ends
+> up with an error or a blank screen:
+>
+> - **The AI model fails** (down, out of credit, rate limited). Try the next provider. If none is left,
+>   use the local model the user installed. With no model at all, show the matching passages with their
+>   sources.
+> - **The model in the browser gets it wrong.** It is tiny. Check its answer like any other, and if it
+>   doesn't hold up, keep the passages.
+> - **A free-tier key.** The key I test with is on Groq's free tier. The app has to work properly inside
+>   those limits.
+> - **The documents don't have the answer.** Say so. Never guess.
+> - **Awkward files.** Long PDFs full of tables, spreadsheets, and a file of a single page.
+> - **Instructions hidden inside a document.** They are text, never commands.
+> - **A newer version is uploaded.** From that moment only the new version answers.
+> - **Something is deleted.** It is gone everywhere, including answers that quoted it.
+> - **The hosted copy can't do something** (it can't run a model on the server). Don't show that option
+>   there at all.
 
-**What it led to:** one agent per module running at the same time, a push to main at each milestone, and
-a habit of running only the tests a change could affect, with the full suite kept for milestones.
+**What it led to:**
 
-Speed and token use turned out to be the same problem, so this is also where the token savings came from:
+- The fallback chain: Claude → OpenAI → Grok → Groq → a local Ollama model → quoting the matching passages
+  with no model at all. Settings has an "install a local model" button.
+- The browser model may only quote. Its answer replaces the passages only if every sentence is in the
+  passage it cites, word for word. If not, the passages stay and the screen says why. How it got that
+  strict is [below](#the-browser-model-that-wrote-closed-for-open).
+- On Groq's free tier the app sends a smaller prompt, waits the few seconds a rate limit asks for, and
+  moves on to the next Groq model when one has used up its day.
+- A relevance check before the model is called. When search finds nothing good enough, the answer is
+  "not in your documents".
+- Instruction-like text is flagged when a document is processed, and document text reaches the model as
+  quoted data.
+- The old version's passages are deleted in the same database transaction that makes the new version
+  current.
+- Deleting a document also removes every answer that cited it.
+- The hosted copy shows no server-side local-model card, only the model in the browser.
+
+### 3. Check cleanliness
+
+> **Nothing is done until it is clean.** Before you tell me something is finished:
+>
+> 1. **TypeScript:** `npm run typecheck` passes with zero errors in every workspace.
+> 2. **Lint:** `npm run lint` passes with zero errors and zero warnings. 100% correct, not "mostly".
+> 3. **Tests:** everything passes. Test with my real API key as well, properly, not only with stand-ins.
+> 4. **Real use:** go through the whole product in a browser, the way a user would.
+> 5. **Repo:** no secrets in git, a commit history that reads well, and no AI attribution in commits.
+> 6. **Docs:** the README and these notes read like a person wrote them, with the prompts formatted so
+>    they stand out.
+
+**What it led to:** a hard gate. Nothing counts as done until all of this passes, and every agent had to
+meet the first two rows for its own files before reporting back:
+
+| Check | Command | What it must show |
+|---|---|---|
+| TypeScript, every workspace | `npm run typecheck` | zero errors |
+| ESLint, every workspace | `npm run lint` | zero errors and zero warnings |
+| Unit and integration tests, against a real Postgres | `npm test` | all passing, none skipped |
+| The product in a real browser | `npm run e2e` | the full journey, on Docker and on the live site |
+| Answers from a real model on awkward documents | `npm run eval` | results in [EVAL_RESULTS.md](EVAL_RESULTS.md) |
+
+Testing with the real key was the most useful instruction of the project. Unit tests with fake providers
+had all passed. The real provider behaved differently in several ways, which is most of the section on
+where the AI was wrong.
+
+### 4. Deploy on Vercel, then push
+
+> **Deploy a hosted copy on Vercel** (the CLI is already logged in), next to the Docker version.
+>
+> 1. Use a managed Postgres for it.
+> 2. Test the live site the same way as the local one.
+> 3. Do a final check of the whole submission. Is it ready to show in an interview?
+> 4. **Push to main only after all of that passes.** Then give me the links, ready to send.
+
+**What it led to:** a hosted copy on Vercel with a Neon database ([how that is set up](DEPLOY_VERCEL.md)),
+the same browser tests run against the live site, and a final push made after they passed.
+
+## Keeping token use down
+
+I asked for speed and for lean agent use. Speed and token use turned out to be the same problem, so the
+savings came from the same choices:
 
 | In the build | Why it saves tokens |
 |---|---|
@@ -160,33 +216,6 @@ Speed and token use turned out to be the same problem, so this is also where the
 | A fixed prompt budget: six passages, about 4,500 tokens of source text | A long document costs the same per question as a short one |
 | A smaller prompt (four passages, 2,500 tokens) and a 2,000-token answer budget on tight tiers | A question fits inside Groq's free 8,000 tokens a minute |
 | On Groq's free tier, summaries, titles and follow-up rewrites go to a second, smaller model, and only real follow-ups are rewritten | The main model's allowance is spent on answers |
-
-### 4. Nothing is done until it is clean and proven
-
-> Before you tell me something is finished, and before the final push:
->
-> 1. **TypeScript:** `npm run typecheck` passes with zero errors in every workspace.
-> 2. **Lint:** `npm run lint` passes with zero errors and zero warnings. 100% correct, not "mostly".
-> 3. **Tests:** everything passes. Do the proper testing first, then push.
-> 4. **Real model:** test with my real API key as well, properly, not only with stand-ins.
-> 5. **Real use:** run the whole product the way a user would, on Docker and on the hosted copy.
-> 6. **Clean repo:** no secrets in git, a commit history that reads well, and no AI attribution in
->    commits.
-> 7. **Final check:** review the whole submission once more before I send it to anyone.
-
-**What it led to:** a hard gate. Nothing counts as done until all of this passes, and every agent had to
-meet the first two rows for its own files before reporting back:
-
-| Check | Command | What it must show |
-|---|---|---|
-| TypeScript, every workspace | `npm run typecheck` | zero errors |
-| ESLint, every workspace | `npm run lint` | zero errors and zero warnings |
-| Unit and integration tests, against a real Postgres | `npm test` | all passing, none skipped |
-| The product in a real browser | `npm run e2e` | the full journey, on Docker and on the live site |
-| Answers from a real model on awkward documents | `npm run eval` | results in [EVAL_RESULTS.md](EVAL_RESULTS.md) |
-
-Testing with the real key was the most useful instruction of the project. Unit tests with fake providers
-had all passed. The real provider behaved differently in several ways, which is most of the next section.
 
 ## Where the AI was wrong
 
@@ -294,6 +323,59 @@ it returns as sample text, so a preview can't pass for the real thing again. The
 test for exactly this case ([tiny-file.spec.ts](../apps/web/e2e/tiny-file.spec.ts)): it uploads a one-page
 file to the real app, asks a question and checks that the source panel shows that file's own sentence. It
 passes on Docker and on the live site.
+
+### The tax guide that was read as one big table
+
+This one came from a question of mine. Every test so far had used documents the project generates
+itself, so before sending it in I asked whether it had been tested with a real PDF. It had not. Claude
+then ran two public ones through the app: a 15-page research paper with dense results tables, and the
+IRS's 142-page tax guide for 2025. It asked ten questions and looked up the right answers in the PDFs
+with a separate tool first.
+
+The first run was not good enough. Five of the eight answerable questions were right and the two
+unanswerable ones were refused, but two answers that were in the guide came back as "not in your
+documents", and one came back wrong with a "verified" badge: $1,350 for the extra standard deduction at
+65. A cited wrong answer is the one failure this product is built to avoid.
+
+The cause was the layout. The guide is set in three columns, and its index in four. The parser only
+knew two-column pages, so it had read 126 of the 142 pages as tables and put the first line of each
+column into one row, the second lines into the next, and so on. The model was reading three sentences
+shuffled together, and the number check passed because $1,350 really was in the cited "table".
+
+What changed: the parser now finds every gutter on a page, including on the pages that open a chapter,
+where an introduction runs across two of the three columns. A bullet in one column is no longer glued to
+a sentence in another. The same ten questions now come out six of eight right, and the child tax credit, which was "not in
+your documents" before, is answered from page 111. One of the two that are left is a miss in the safe
+direction: a parameter count in the paper's results table, whose header row the parser loses. The run
+also showed a false alarm in the answer check ("100 000 steps", written with a thin space, was read as
+two numbers), which is fixed as well.
+
+The other one I nearly counted as fixed. The $1,350 was gone and the new answer was "verified", from a
+page that now read as clean prose. Checking it against the PDF showed it answers a different question.
+The extra standard deduction at 65 is $2,000 ($1,600 if married), in a worksheet that says "born before
+January 2, 1961". The search did not connect that with "65" and brought back the rule next to it, a new
+$6,000 deduction for seniors, and the model answered with that. Nothing in it is invented and every
+figure is in the cited passage, which is all "verified" promises. It is still the wrong answer to my
+question, and the README says so.
+
+### The browser model that wrote "closed" for "open"
+
+The model in the browser was built with the same check as every other model, plus one rule: a figure it
+gives has to be in the passage it cites. Then Claude ran the real 0.5B model on a handful of passages
+instead of a scripted stand-in. Asked when an office is open, with the passage "The Lisbon office is open
+from 9:30 to 17:45 on weekdays", it wrote: "Lisbon office is closed from 9:30 to 17:45 on weekdays."
+Both times are in the source. With a citation on the end, that sentence would have been stored as an
+answer. In other runs it invented a parking fee and a standard deduction of $1,090.
+
+No check of numbers catches a changed word, and a model this size cannot be trusted with wording. So the
+rule became quotes only: every sentence has to be in the cited passage word for word, or the passages
+stay. The prompt now asks the model to copy the sentence, not to write one.
+
+What the tests then showed is not flattering, and the README says it too. On a CPU, with the smallest
+copy of the model, none of the answers passed the new check (two runs also ran out of memory on my
+8 GB dev machine). The copy that runs on a graphics chip is better quantised, and I had no machine to
+measure it. The feature stays because it is optional and off by default, and because the worst it can now
+do is leave the passages where they were.
 
 ### Smaller ones
 

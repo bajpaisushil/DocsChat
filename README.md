@@ -11,11 +11,13 @@ ready-made chat-with-docs product.
 - **Stack:** TypeScript everywhere. Next.js 16 + Tailwind CSS 4 (web), Express 5 (API and worker),
   Postgres 17 with pgvector.
 - **Models:** embeddings and reranking run locally inside the API. Answers are written by Claude, with
-  OpenAI, Grok (xAI), Groq, a local Ollama model and a no-model "passages only" mode as fallbacks.
+  OpenAI, Grok (xAI), Groq, a local Ollama model and a no-model "passages only" mode as fallbacks. A small
+  model you can install in your own browser may answer when the server has none, by quoting your documents.
 
 **Try it: https://docschat-web.vercel.app** Sign up with any email address and a password (there is no
 verification step). This hosted copy runs on free tiers: answers come from Groq's free models, uploads
-are limited to 20 MB, and it has no local model. The Docker version below has none of those limits.
+are limited to 20 MB, and the only local model is the one you install in your own browser. The Docker
+version below has none of those limits.
 [How the hosted copy is set up](docs/DEPLOY_VERCEL.md).
 
 ## Run it
@@ -32,7 +34,8 @@ docker compose up --build
 Then open **http://localhost:3000** and sign up.
 
 - The first build downloads the local search models and takes a few minutes. After that, start-up is quick.
-- **No API key? It still works.** Open Settings and install a local model (one click, about 2 GB), or just
+- **No API key? It still works.** Open Settings and install a local model (one click, about 2 GB, runs
+  in Docker next to the API) or the model in your browser (about 0.5 GB, runs on your own device). Or just
   ask: with no model at all you get the matching passages, quoted and cited.
 - **A free Groq key is enough for real answers.** That is what I tested with. The free tier is tight in
   two ways, and the app handles both. It allows 8,000 tokens a minute, so the app sends Groq a smaller
@@ -57,6 +60,7 @@ Everything runs on your machine unless you add a cloud key. Every setting is doc
 | Models | `claude-opus-5-5`, `gpt-6.2-sol`, `grok-4.7`, `openai/gpt-oss-120b` on Groq, `qwen2.5:3b` locally | the `*_MODEL` variables, or per user with their own key |
 | API keys | None. Without one, answers come from a local model you install, or as quoted passages | `.env`, or per user in Settings (stored encrypted) |
 | Local model | Not downloaded until you click Install in Settings (about 2 GB) | Settings → Local AI model |
+| Model in your browser | Off. Once installed (about 0.5 GB, kept in the browser's cache) it tries to answer whenever the server could only show passages, and may only quote them | Settings → AI model in your browser |
 | Uploads | PDF, Word, text, Markdown, CSV and Excel, up to 50 MB. Scans are read by OCR, up to 40 pages | `MAX_UPLOAD_MB`, `OCR_MAX_PAGES` |
 | Search settings | Passages of about 380 tokens with 50 overlap. 24 candidates compared, 6 passages read per answer | Per user in Settings → Advanced |
 | Sign-in | Email and password, a session cookie that lasts 30 days | `SESSION_TTL_DAYS` |
@@ -90,7 +94,7 @@ Web on :3000, API on :4000, plus the ingestion worker. Useful commands:
 | "A wrong answer is worse than no answer, and I need to see where each answer came from." | The model only sees passages retrieved from your documents and must cite each sentence. If retrieval finds nothing relevant, no model is called and the answer is "not in your documents". After writing, every answer is checked: each citation must exist, and every number in a sentence must appear in the passage it cites. The result is shown as a badge (Verified, Partially verified, Unverified), with the failing sentences listed. Click a citation to see the passage, page and document version. |
 | "My documents are private." | Every query that touches user content runs inside a transaction that switches to a restricted database role with Postgres row-level security. A missing `WHERE user_id = …` cannot leak another user's rows, because the database itself filters them. Search models run locally, so indexing never sends a document anywhere. A "local only" switch stops document text from going to any cloud model. |
 | "I often upload a newer version. I can't have answers coming from the old one." | Uploading a file with a similar name asks "Is this a new version of X?". When the new version finishes processing, one transaction makes it current and deletes the old version's search index. Search only ever joins the current version. Older answers stay readable, with their citations marked "from an older version". |
-| "My files are long PDFs full of tables." | The PDF parser works from text positions: it removes repeated headers, footers and page numbers, reads two-column pages in the right order, and rebuilds tables, including ones that continue across a page break. Tables are stored as tables, split by rows with the header repeated in every piece, so a retrieved row always comes with its column names. Scanned pages go through OCR. |
+| "My files are long PDFs full of tables." | The PDF parser works from text positions: it removes repeated headers, footers and page numbers, reads pages set in two, three or four columns in the right order, and rebuilds tables, including ones that continue across a page break. Tables are stored as tables, split by rows with the header repeated in every piece, so a retrieved row always comes with its column names. Scanned pages go through OCR. |
 | "Half my documents were written by other people. I don't always know what's in them." | Each document gets a short summary, key points and suggested questions as soon as it's processed. Text that looks like instructions aimed at an AI ("ignore previous instructions…") is flagged on the document, and the model is told that document text is data, never instructions. Answers render with HTML, images and links disabled. |
 | "When I delete something, I expect it to be gone." | Deletes are real deletes: the file bytes, the versions, the search index and the jobs go in one transaction. Answers that quoted the document are wiped too (text and citation snippets), leaving a "removed" marker. Deleting your account removes everything. |
 
@@ -105,6 +109,8 @@ flowchart LR
   W -.-> M
   A --> C{Answer chain}
   C --> C1[Claude] --> C2[OpenAI] --> C3[Grok] --> C4[Groq] --> C5[Local Ollama model] --> C6[Passages only]
+  C6 -. "passages + question" .-> BM[Model in the browser<br/>optional, on the user's device]
+  BM -. "answer, checked before it is stored" .-> A
 ```
 
 **Uploading.** The browser hashes the file, asks the API whether it's a duplicate or a likely new version,
@@ -128,6 +134,25 @@ mid-sentence, the partial text is discarded and the next one starts again. If th
 rate limit that clears in under a minute, the chain waits for it rather than dropping to a weaker option.
 If a model has used up a longer allowance (Groq's free tier has a daily one), the same provider's next
 model answers instead. With no provider left, you get the most relevant passages, quoted and cited.
+
+**A model in the browser, for when the server has none.** The Ollama model runs next to the API, so it
+only exists where the server can hold a model in memory, which is the Docker version. The hosted copy
+runs on serverless functions and cannot. So there is a second local option that works everywhere: in
+Settings a user can install a small model (Qwen2.5 0.5B, about 0.5 GB) that runs in their own browser tab
+with transformers.js, on the graphics chip when WebGPU is available and on the CPU otherwise. It is not a
+link in the server's chain. It steps in only after the chain has ended in "passages only": the server
+hands the browser those passages and the question, the browser model answers, and the server checks that
+answer before storing it. The check is stricter than for the large models because of what the first test
+showed: asked when an office is open, the model gave the right times and the word "closed". A check of
+citations and figures passes that. So the browser model may only quote. Its answer replaces the passages
+only if every sentence is in the passage it cites, word for word. Otherwise the passages stay and the UI
+says why.
+
+This is the least proven part of the project, and I'd rather say so. On a CPU the model needs a minute or
+more per answer and about 3 GB of memory, and in my runs none of its answers passed the check, so the
+passages stayed. On a graphics chip it loads a better copy of the same model, which I had no machine to
+measure. It is optional, off by default, and it cannot put a sentence on the screen that is not in the
+user's document.
 
 More detail: [docs/SPEC.md](docs/SPEC.md) is the build spec, including thresholds and error messages.
 
@@ -157,10 +182,29 @@ connect them. It failed in the safe direction (no answer, not a wrong one), but 
 shows the limit of answering from fragments: the model does not always see that two passages belong
 together.
 
+**Two real documents.** The evaluation files are generated by the project, so I also ran two public PDFs
+through the app: a 15-page research paper with dense results tables and the IRS's 142-page tax guide for
+2025, with ten questions whose answers I had looked up in the PDFs first. The first run got five of the
+eight answerable questions right, refused the two unanswerable ones, missed two, and gave one wrong figure
+with a "verified" badge. The cause was the page layout. The guide is set in three and four columns, the
+parser only knew two, and it had read most pages as tables with the columns mixed row by row. After
+teaching it those layouts, six of the eight are right (one of them, the filing deadline, gives the right
+day with next year's date as its example) and the two unanswerable ones are still refused.
+
+The other two are worth spelling out. One is a safe miss: a parameter count in a results table whose
+header row the parser loses is answered "not in your documents". The other is the question that was wrong
+before, and it is still not right. I asked for the extra standard deduction at 65. The guide gives it in a
+worksheet that says "born before January 2, 1961", the search did not connect that with "65", and the
+answer quotes a neighbouring rule instead, the new $6,000 deduction for seniors. Every figure in it is in
+the passage it cites, so it is marked "verified". That is the limit of the check (risk 2 below), and it is
+the kind of case I would add to the evaluation set next. The full story is in
+[docs/AI_SETUP.md](docs/AI_SETUP.md#the-tax-guide-that-was-read-as-one-big-table).
+
 A caution if you run it yourself on a free Groq key: one run uses about half of a model's daily allowance.
 
-Besides the evaluation there are 861 API tests, more than 90 of them integration tests that run against
-a real Postgres (row-level security, uploads, ingestion, chat, search settings, deletion), and a Playwright
+Besides the evaluation there are 909 API tests, more than 100 of them integration tests that run against
+a real Postgres (row-level security, uploads, ingestion, chat, the browser model's answers, search
+settings, deletion), and a Playwright
 journey through the UI ([apps/web/e2e](apps/web/e2e/journey.spec.ts)): sign up, upload, ask, open a
 source, replace the file with a newer version, change the search settings and split the document again,
 delete it, delete the account. A second browser test uploads a one-page file and checks that the source
@@ -223,26 +267,32 @@ they belong to.
 - **Other languages.** The embedding model and keyword search are tuned for English.
 - **Scale work.** No approximate index, no object storage, one worker. Fine for a single team's documents,
   not for millions of chunks.
-- **A local model for the hosted copy.** Serverless functions cannot keep a multi-gigabyte model loaded,
-  so the hosted demo uses cloud models with quoted passages as the last resort, and its Settings page does
-  not mention local models. The Docker version has the one-click install. Letting the hosted site use a
-  model on the visitor's own computer is possible (the browser would talk to it directly), but it is a
-  second answer path that needs its own testing, and I left it out.
+- **A server-side local model for the hosted copy.** Serverless functions cannot keep a multi-gigabyte
+  model loaded, so the Ollama install exists only in the Docker version and the hosted Settings page does
+  not offer it. The model in the browser covers that gap instead.
+- **Search inside the browser.** The browser model only picks the answer out of passages the server found. Parsing, embeddings, search and the answer
+  check stay on the server, where row-level security and the version rules live. Moving them into the tab
+  would make a second copy of every rule.
 - **Monitoring.** Structured logs and a health endpoint only. No metrics or tracing.
 
 ## Biggest risks
 
-1. **A table read wrongly gives a cited wrong answer.** Table detection is based on text positions. An
-   unusual layout (merged cells, nested tables) can put a value under the wrong column, and the answer
-   would still pass the number check because the number is in the source. The citation drawer shows the
-   extracted table, which is how a user would notice.
+1. **A page read wrongly gives a cited wrong answer.** Tables and columns are detected from text
+   positions. An unusual layout (merged cells, nested tables, a table that spans two of three columns)
+   can put a value under the wrong column or mix two columns of text, and the answer would still pass the
+   number check because the number is in the source. This happened with a real three-column tax guide
+   (see [Does it work?](#does-it-work)) and that layout is handled now, but the next unusual one may not
+   be. The citation drawer shows the extracted passage, which is how a user would notice.
 2. **"Verified" can be over-trusted.** It means citations and figures check out, not that the sentence is
-   true. The wording in the UI tries to keep that honest.
+   true or that it answers the question that was asked. In the real-PDF run above, one "verified" answer
+   quotes the rule next to the one I asked about. The wording in the UI tries to keep that honest.
 3. **Prompt injection is reduced, not solved.** Document text is delimited, the model is told to ignore
    instructions in it, suspicious text is flagged and output can't render links or images. A determined
    attacker writing a document can still try to bend an answer.
-4. **The local model is much weaker than Claude.** A 3B model on CPU is slow and misses citations more
-   often. Each answer shows which model wrote it, and the checker applies to it equally.
+4. **The local models are much weaker than Claude.** A 3B model on CPU is slow and misses citations more
+   often. The 0.5B model in the browser is weaker again, which is why it may only quote: in my runs on a
+   CPU it was slow and nothing it wrote passed the check. Each answer shows which model wrote it, and the
+   checker applies to all of them.
 5. **Cloud models see the retrieved passages.** Unless "local only" is on, the passages used for an answer
    go to the provider. That's stated in Settings.
 
@@ -257,27 +307,29 @@ kept down, and where the AI was wrong.
 The project ran on four prompts. I gave the instructions in pieces as the work went on. These are the short
 versions; each one is written out in full in [docs/AI_SETUP.md](docs/AI_SETUP.md#my-prompts).
 
-> **1. What to build, and what must never break.** Build "Chat With Your Documents" from the brief, with
-> the retrieval pipeline written from scratch. The early users' needs are rules, not wishes: sources on
-> every answer and no guessing, private documents, newest version only, table-heavy PDFs, hidden
-> instructions ignored, delete means gone. RAG must never fail: if the API model fails, fall back to a
-> local model the user can install. The UI has to be very good: simple, highly usable, smooth like bubbles.
+> **1. Build the whole product.** "Chat With Your Documents" end to end from the brief, with the retrieval
+> pipeline written from scratch: TypeScript, Next.js, Express, Postgres with pgvector, started by one
+> command. The early users' needs are rules, not wishes: sources on every answer and no guessing, private
+> documents, newest version only, table-heavy PDFs, hidden instructions ignored, delete means gone. Users
+> get their own API keys, a few search settings such as chunk size and overlap, and a local model when
+> they have no key: one the server runs, and a small one that runs in their own browser so the hosted
+> site has it too. The UI has to be very good: simple, highly usable, smooth like bubbles. Work in
+> parallel agents, and keep agent use lean.
 
-> **2. Where it runs, and what users can change.** One command (`docker compose up`), plus a hosted copy on
-> Vercel. Recommend the database that fits best (I had suggested MongoDB). Let users add their own API
-> keys, with Groq and Grok next to Claude and OpenAI, and change a few search settings such as chunk size
-> and overlap. Don't show options the hosted copy can't honour.
+> **2. Handle the edge cases.** RAG must never fail. If the AI model fails, try the next provider, then
+> the local model, then show the matching passages. Check the browser model's answer like any other and
+> keep the passages if it doesn't hold up. Work inside a free-tier key's limits. Say so when the documents
+> don't have the answer. Cope with table-heavy PDFs and one-page files, hidden instructions, new versions
+> and deletes. Don't show options the hosted copy can't honour.
 
-> **3. Work fast, in parallel, and don't waste tokens.** Several agents at the same time, one per module,
-> none waiting in a queue. Keep agent use lean. Push to main at each milestone. Make the app work properly
-> inside the free-tier limits of the key I test with.
+> **3. Check cleanliness.** Nothing is done until `npm run typecheck` shows zero errors and `npm run lint`
+> shows zero errors and zero warnings in every workspace, all tests pass, the app is tested with my real
+> API key, and the whole product has been used in a browser. No secrets and no AI attribution in git.
 
-> **4. Nothing is done until it is clean and proven.** `npm run typecheck` with zero errors and
-> `npm run lint` with zero errors and zero warnings in every workspace. All tests passing. A proper test
-> with my real API key. The whole product run in a browser, on Docker and on the hosted copy. No secrets
-> and no AI attribution in git. A final check before I send it.
+> **4. Deploy on Vercel, then push.** A hosted copy next to the Docker version, tested the same way as the
+> local one, a final check of the whole submission, and a push to main only after all of that passes.
 
-The last one is the gate for the whole project. What it shows today is under [Does it work?](#does-it-work).
+The third one is the gate for the whole project. What it shows today is under [Does it work?](#does-it-work).
 
 **One place the AI was wrong.** Its first plan used `gpt-5-mini` over OpenAI's Chat Completions API as
 the backup model, which was current in its training data and out of date in reality. It was caught before

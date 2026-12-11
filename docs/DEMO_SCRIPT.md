@@ -4,8 +4,8 @@ Five to six minutes. Each step shows one thing the early users asked for. The te
 `apps/api/test/fixtures/` (they are in the repo; `npm run fixtures` regenerates them).
 
 Record on the Docker version. It shows everything, including the background worker and the local model.
-The hosted copy (https://docschat-web.vercel.app) runs the same code on free tiers, without a local
-model, so mention it at the end instead of recording on it.
+The hosted copy (https://docschat-web.vercel.app) runs the same code on free tiers, without a model on
+the server, so mention it at the end instead of recording on it.
 
 **Before recording**
 
@@ -13,6 +13,10 @@ model, so mention it at the end instead of recording on it.
 - Keep two browser windows ready: a normal one and a private one (for the second account).
 - Have the fixtures folder open in a file manager so you can drag files in.
 - If you want to show the local model, install it from Settings beforehand (the download takes a few minutes).
+- If you want to show the model in the browser, install that from Settings beforehand too ("AI model in
+  your browser", about 0.5 GB). Try one question with it before recording: without a graphics chip it
+  needs a minute or more per answer and its answers often fail the check, and then it is better to describe
+  it than to wait for it on camera.
 - Put at least one API key in `.env` before starting, so answers are written by a model. With a free Groq
   key, leave a few seconds between questions: the free tier allows 8,000 tokens a minute, and when it is
   used up the app shows "rate limited, trying again in N seconds" and then answers.
@@ -85,15 +89,22 @@ too, because they contained its text. And of course it can't answer from it any 
 
 ## 8. It never fails, and it can be tuned (70 s)
 
-**Do:** Open Settings. Show the provider chain and the local model. Switch on "Local only" (or stop your
-internet connection) and ask a question. Point at "Answered by". Then open "Advanced: use your own API
-keys", and after that "Advanced: search settings" with its four sliders.
+**Do:** Open Settings. Show the provider chain, the local model and the "AI model in your browser" card.
+Switch on "Local only" (or stop your internet connection) and ask a question. Point at "Answered by".
+Then open "Advanced: use your own API keys", and after that "Advanced: search settings" with its four
+sliders.
 
 **Say:** "This list is the order the app tries. Claude first when there is a key for it, then OpenAI, Grok
 and Groq, then a local model running on this machine that I installed from this screen. Today my answers
 come from Groq, because that is the key I added. If a provider is down or slow, the next one takes over.
 If nothing at all is available, I still get the matching passages, quoted and cited. Every answer says
 which model wrote it. Users can also bring their own API keys, which are stored encrypted.
+
+"There is one more option for people with no key at all: a small model that runs in my own browser. When
+the server can only show passages, that model picks out the sentences that answer the question, on my
+device. It is only allowed to quote my document, and the server checks every sentence before anything is
+saved. If the check fails, I keep the passages. That one also works on the hosted
+site, where the server cannot run a model.
 
 "And people who want to tune the search can change four things: how big the passages are, how much they
 overlap, how many passages the model reads, and how deep the search goes. Each has limits. The one thing

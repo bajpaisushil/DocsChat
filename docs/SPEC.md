@@ -15,6 +15,7 @@ This is the source of truth for behaviour. Types live in `packages/shared/src/in
                                                      on Vercel: drained inline via waitUntil)
  Local models in-process: embeddings (bge-small-en-v1.5, 384-d) + reranker (ms-marco-MiniLM-L-6-v2)
  Generation chain (per-user order + optional own keys): Claude → OpenAI → Grok (xAI) → Groq → Ollama local model → extractive passages
+ After a "passages only" answer: an optional small model in the user's own browser may write the answer (§7.1)
 ```
 
 Deployment modes (`DEPLOYMENT` env):
@@ -23,6 +24,7 @@ Deployment modes (`DEPLOYMENT` env):
 |---|---|---|
 | Jobs | `worker` process loops over the jobs table | `JOB_RUNNER=inline`: API drains jobs via `waitUntil` after upload-complete and when the UI polls a document that's still queued |
 | Local LLM | Ollama container; model installed from Settings | disabled (`LOCAL_LLM_ENABLED=false`) |
+| Browser model (§7.1) | available | available (the only local model there) |
 | DB | pgvector container | Neon/Supabase Postgres |
 | Files | `file_parts` table (both) | same |
 
@@ -74,6 +76,11 @@ tables detected (count), low text, truncation.
 - **PDF** (pdfjs-dist legacy build in Node): per page text items with positions → lines → blocks.
   - Remove repeated headers/footers (same normalised text, digits → `#`, near the same y on ≥ 50% of pages, ≥ 3 pages) and bare page numbers ("3", "Page 3 of 10", "- 3 -").
   - Reading order: detect two-column pages (a vertical gutter free of text across most of the page) and read left column then right.
+    Pages with three or four columns of prose are found the same way, one gutter per pair of columns, with stricter
+    checks (every column holds wrapped prose that fills it, columns about equally wide) so a table with several
+    text columns is not split. A gutter may be crossed by up to 20% of the page's lines (a chapter introduction
+    across two of three columns); free strips that are list indents are dropped. Lines that cross a gutter are
+    full-width and split the page into bands; text of another column on the same baseline stays in its column.
   - Headings: lines notably larger than the body font (≥ 1.15× median) or numbered headings (`1.`, `1.2`, `Section 4`, `ARTICLE IV`, all-caps short lines) → `heading` with a level.
   - **Tables**: consecutive lines whose text segments (split on large horizontal gaps) align to a shared set of column x-positions (≥ 2 columns, ≥ 2 rows) → `table` block. Merge wrapped cell lines into the row above; first row = header when it looks like one; tables spanning a page break continue when the column structure matches. Never let a two-column page be detected as a 2-column table (check the page-level gutter first).
   - Paragraphs: join lines, fix hyphenation at line ends (`exam-\nple` → `example`), keep bullets as list items.
@@ -185,6 +192,36 @@ Top 3 passages; pick the 1–2 sentences most relevant to the question (reranker
 blockquotes each ending with its citation. `answerStatus='passages_only'`, `provider='extractive'`,
 `model='Passages only'`.
 
+### 7.1 The model in the user's browser (`src/services/browser-answer.ts`, `apps/web/public/browser-llm`)
+The Ollama model lives on the server, so it exists only where the server can run it (Docker). A user of any
+deployment can instead install a small model in their own browser (Settings). It never joins the server chain: it
+runs only after the chain has ended in a "passages only" answer, and it may replace that one answer with quotes
+from its passages.
+
+1. The browser asks `GET …/browser-prompt`. The server builds the prompt from the passages stored with the answer
+   (`buildBrowserAnswerPrompt`): a short system prompt that asks for the answering sentence copied word for word
+   with its source number (and keeps §5's rules on NOT_FOUND and instructions inside documents), at most 3 passages and 900
+   passage tokens (400 per passage), sources delimited and escaped exactly as in §5, markers as stored.
+2. The browser runs the model in a Web Worker (transformers.js, `onnx-community/Qwen2.5-0.5B-Instruct`; WebGPU with
+   `q4f16` weights when the graphics chip supports it, otherwise WebAssembly with `q8` weights; about 0.5 GB,
+   downloaded once from the Hugging Face hub and kept in the browser's cache) and sends the text to
+   `POST …/browser-answer`.
+3. The server treats that text as untrusted and verifies it like any answer (§6), then applies a stricter rule
+   because the model is tiny. It is stored (`provider='browser'`, `model` = the label the browser sent,
+   `answer_status` = `verified`/`partial`, citations cut down to the cited passages and renumbered, all in one
+   tenant transaction that locks the message and its documents) only if it has at least one valid citation, no
+   sentence flagged `number_not_in_source`, and it only quotes (`quotesItsSources`, `src/rag/quotes.ts`): every
+   sentence is followed by a citation and its words appear in a cited passage in the same order without gaps
+   (case, spacing and punctuation ignored; at least 3 words). A tiny model changes meaning in ways a figure check
+   cannot see ("closed" for "open"). Otherwise nothing changes and the response says why (`accepted:false`): no
+   usable citations, a figure that is not in the cited passage, changed wording, or `NOT_FOUND`.
+4. Both routes answer 409 unless the message is a complete "passages only" answer (so a second submit, or a
+   submit after the document was deleted and the answer redacted, changes nothing) and 404 for another user's
+   message. Browser answers have their own rate-limit counter (30/min/user).
+
+Privacy: the passages go from the server to the user's own browser and nowhere else, so this also works in
+local-only mode. The prompt and the answer are never logged.
+
 ## 8. Generation providers (`src/llm`)
 - **anthropic**: `@anthropic-ai/sdk`, `client.beta.messages.stream({ model: ANTHROPIC_MODEL, max_tokens, system,
   messages, output_config: { effort }, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' })`.
@@ -261,6 +298,8 @@ blockquotes each ending with its citation. `answerStatus='passages_only'`, `prov
 | PATCH `/api/conversations/:id` | UpdateConversationRequest → ConversationDTO | |
 | DELETE `/api/conversations/:id` | → 204 | |
 | POST `/api/conversations/:id/messages` | SendMessageRequest → **SSE** ChatStreamEvent | idempotent on clientId: if that user message already has a complete reply, emit `user_message` + `final` immediately |
+| GET `/api/conversations/:id/messages/:messageId/browser-prompt` | → BrowserPromptDTO | §7.1; 409 unless the message is a complete "passages only" answer |
+| POST `/api/conversations/:id/messages/:messageId/browser-answer` | BrowserAnswerRequest → BrowserAnswerResponse | §7.1; verified before it is stored; `accepted:false` keeps the passages; 409 as above; own rate limit |
 | GET `/api/system/status` | → SystemStatusDTO | |
 | POST `/api/system/local-model/pull` | PullModelRequest → **SSE** PullEvent | 403 unless ALLOW_MODEL_INSTALL & local LLM enabled; model must be one of the offered options |
 | POST `/api/system/local-model/active` | SetActiveLocalModelRequest → LocalLlmDTO | model must be installed |
@@ -314,7 +353,7 @@ Citations to superseded versions stay readable (snapshots) and the UI marks them
   Max-Age 30 d); only `sha256(token)` stored; sliding `last_seen_at`.
 - CSRF: for non-GET/HEAD requests require `Origin` (or `Referer`) to match `APP_ORIGIN` list, else 403.
 - helmet (API JSON, no CSP needed); `express.json({limit:'1mb'})`; rate limits: auth 20/15 min/IP,
-  messages 30/min/user, uploads 60/min/user.
+  messages 30/min/user, browser-model answers 30/min/user, uploads 60/min/user.
 - 404 for anything not owned (RLS makes it invisible anyway).
 - **BYOK keys** (`src/lib/secrets.ts`): AES-256-GCM, 12-byte random IV, AAD = `${userId}:${provider}` (a ciphertext
   copied to another row fails to decrypt), stored as `iv||tag||ciphertext` in `user_api_keys` (RLS). Master key from
@@ -351,8 +390,16 @@ the doc), warnings, versions list (download/open, delete old version), delete (c
 is removed). Poll `/api/documents` every 1.5 s while anything is uploading/queued/processing.
 **Settings**: AI engine card (provider chain with status dots and roles, "your key"/"server key" tag), local model
 install (options with size, progress bar from the pull SSE, set active; the card is not rendered where local models
-are disabled), privacy mode switch ("Local-only: never send document text to cloud AI"), account (name, sign out,
-delete account with typed confirmation).
+are disabled), "AI model in your browser" card (§7.1: Install in this browser → download progress in bytes →
+Ready, with an on/off switch and Remove; says whether it runs on the graphics chip or the processor; a plain
+reason instead of the button when the browser cannot run it; state kept in `localStorage`, weights in Cache
+Storage, both per browser), privacy mode switch ("Local-only: never send document text to cloud AI"), account
+(name, sign out, delete account with typed confirmation).
+**Browser model in chat** (`src/lib/browser-llm.ts`, `src/lib/browser-rewrite.ts`): when a "passages only" answer
+arrives and the browser model is installed and switched on, the passages stay on screen while a status line under
+them shows the model loading, then writing (streamed), then being checked. An accepted answer replaces the
+passages in place; a rejected one leaves them with a one-line reason. Rewrites run one at a time in a Web Worker,
+keyed by message id outside React so they survive navigation, and give up after five minutes.
 An "Advanced: search settings" disclosure (collapsed by default) with a Default/Custom badge, one slider per
 setting in §9.1 (the overlap slider's range shrinks with the passage size), Save and "Reset to defaults". The
 document drawer shows the sizes the current version was split with and offers "Split again" when they differ from

@@ -30,8 +30,9 @@ flowchart LR
 | | Docker (`docker compose up`) | Hosted copy |
 |---|---|---|
 | Processing uploads | A worker process that is always running | No worker can exist. The API processes the queue after it has sent its response, for up to 300 seconds at a time, and picks up where it stopped on the next request |
-| Local AI model | One-click install in Settings | Not available. A function cannot keep a multi-gigabyte model loaded, so Settings does not mention one |
-| When no AI model can answer | Local model, then quoted passages | Quoted passages |
+| Local AI model on the server (Ollama) | One-click install in Settings | Not available. A function cannot keep a multi-gigabyte model loaded, so Settings does not offer it |
+| Model in the user's browser | Available | Available. It runs on the visitor's device, so the server does not need to hold a model |
+| When no AI model on the server can answer | Local model, then quoted passages | Quoted passages. If the user installed the browser model, it may replace them with the sentences that answer the question (quotes only, checked by the server) |
 | Upload size | 50 MB | 20 MB (files are stored in the database, and the free database is small) |
 | Scanned pages read by OCR | 40 per document | 15 per document, to keep one file inside one 300-second window |
 | First request after a quiet spell | Instant | Slower, while the function and the database wake up |
@@ -125,7 +126,11 @@ E2E_BASE_URL=https://docschat-web.vercel.app npm run e2e
 - **It is a demo-sized deployment.** The free plan allows four hours of CPU time a month. Embedding a
   300-passage document takes about 30 seconds of it. Enough to try the product, not to run it for a team.
 - **Groq's free tier.** About 40 answers a day per model before the app moves to the next model, and
-  quoted passages after that. A paid key removes this.
+  quoted passages after that (or the browser model's answer, for users who installed it). A paid key
+  removes this.
+- **The browser model depends on two other hosts.** Its weights (about 0.5 GB) come from the Hugging Face
+  hub and its WebAssembly runtime from the jsDelivr CDN, once, and are then kept in the browser's cache.
+  If either is unreachable, the install fails with a message and answers stay as quoted passages.
 - **The database is small.** Uploaded files live in Postgres, and the free database tier has little
   storage. That is the reason for the 20 MB upload limit.
 - **No scheduled clean-up.** The Docker worker removes abandoned uploads and expired sessions every ten

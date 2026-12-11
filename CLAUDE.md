@@ -26,6 +26,9 @@ The detailed build spec is [docs/SPEC.md](docs/SPEC.md). The API contract is
    Claude → OpenAI → Grok (xAI) → Groq → local Ollama model → extractive "passages only" answer (users may bring
    their own keys and reorder providers). A rate-limited provider that says when to retry is waited for briefly
    before the chain gives up on an AI-written answer. Errors become clear UI states, never blank screens.
+   A small model in the user's own browser may answer after a "passages only" answer, but only by quoting the
+   passages word for word; the server builds its prompt and verifies what it wrote before storing it (rule 1
+   applies: if it doesn't hold up, the passages stay).
 
 ## Repo layout
 
