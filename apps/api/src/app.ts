@@ -70,6 +70,8 @@ export function createApp(deps: AppDeps, options: AppOptions = {}): Express {
   // Rate limiters are created once, at app initialisation (express-rate-limit requirement).
   const authLimiter = ipRateLimit(15 * MINUTE, limits.auth);
   const messageLimiter = userRateLimit(MINUTE, limits.messages);
+  // Its own counter: an answer from the browser model must not eat into the questions a user may ask.
+  const browserAnswerLimiter = userRateLimit(MINUTE, limits.messages);
   const uploadLimiter = userRateLimit(MINUTE, limits.uploads);
   const keyTestLimiter = userRateLimit(MINUTE, limits.keyTests);
 
@@ -81,7 +83,7 @@ export function createApp(deps: AppDeps, options: AppOptions = {}): Express {
   const authed: RequestHandler[] = [requireUser];
   app.use('/api/documents', authed, documentsRouter(deps, uploadLimiter));
   app.use('/api/uploads', authed, uploadsRouter(deps, uploadLimiter));
-  app.use('/api/conversations', authed, conversationsRouter(deps, messageLimiter));
+  app.use('/api/conversations', authed, conversationsRouter(deps, messageLimiter, browserAnswerLimiter));
   app.use('/api/settings', authed, settingsRouter(deps, keyTestLimiter));
   app.use('/api/system', authed, systemRouter(deps));
 

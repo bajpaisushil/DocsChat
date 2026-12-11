@@ -2,6 +2,7 @@ import { Router, type RequestHandler } from 'express';
 import { getUser } from '../auth/middleware.js';
 import { withTenant } from '../db/pool.js';
 import { idParam, parseBody } from '../lib/validation.js';
+import { browserAnswerSchema, getBrowserPrompt, submitBrowserAnswer } from '../services/browser-answer.js';
 import { handleSendMessage, type ChatDeps } from '../services/chat.js';
 import {
   createConversation,
@@ -13,7 +14,11 @@ import {
   updateConversationSchema,
 } from '../services/conversations.js';
 
-export function conversationsRouter(deps: ChatDeps, messageLimiter: RequestHandler): Router {
+export function conversationsRouter(
+  deps: ChatDeps,
+  messageLimiter: RequestHandler,
+  browserAnswerLimiter: RequestHandler,
+): Router {
   const router = Router();
 
   router.get('/', async (req, res) => {
@@ -51,6 +56,23 @@ export function conversationsRouter(deps: ChatDeps, messageLimiter: RequestHandl
     const user = getUser(req);
     const id = idParam(req.params.id, 'Conversation');
     await handleSendMessage(req, res, deps, user, id);
+  });
+
+  // A model in the user's own browser may rewrite a "passages only" answer: the server hands out
+  // the prompt, then checks and stores what comes back (see services/browser-answer.ts).
+  router.get('/:id/messages/:messageId/browser-prompt', async (req, res) => {
+    const user = getUser(req);
+    const id = idParam(req.params.id, 'Conversation');
+    const messageId = idParam(req.params.messageId, 'Message');
+    res.json(await getBrowserPrompt(user.id, id, messageId));
+  });
+
+  router.post('/:id/messages/:messageId/browser-answer', browserAnswerLimiter, async (req, res) => {
+    const user = getUser(req);
+    const id = idParam(req.params.id, 'Conversation');
+    const messageId = idParam(req.params.messageId, 'Message');
+    const input = parseBody(browserAnswerSchema, req.body);
+    res.json(await submitBrowserAnswer(user.id, id, messageId, input, { reranker: deps.reranker }));
   });
 
   return router;

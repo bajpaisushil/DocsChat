@@ -7,6 +7,7 @@ export const PROVIDER_LABELS: Record<ProviderId, string> = {
   xai: 'xAI (Grok)',
   groq: 'Groq',
   ollama: 'Local model (Ollama)',
+  browser: 'Model in your browser',
   extractive: 'Passages only',
 };
 

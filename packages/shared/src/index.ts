@@ -251,8 +251,12 @@ export type MessageStatus =
   | 'stopped' // user pressed stop; content is partial
   | 'redacted'; // a document it relied on was deleted; content and citations were purged
 
-/** Every way an answer can be produced. 'extractive' = no LLM, relevant passages only. */
-export type ProviderId = 'anthropic' | 'openai' | 'xai' | 'groq' | 'ollama' | 'extractive';
+/**
+ * Every way an answer can be produced. 'extractive' = no LLM, relevant passages only.
+ * 'browser' = a model running in the user's own browser wrote it from the passages the server
+ * found (see "The model in the user's browser" below); the server still verified it.
+ */
+export type ProviderId = 'anthropic' | 'openai' | 'xai' | 'groq' | 'ollama' | 'browser' | 'extractive';
 
 /** Providers that call a cloud API and accept a bring-your-own key. */
 export type CloudProviderId = 'anthropic' | 'openai' | 'xai' | 'groq';
@@ -377,6 +381,48 @@ export type ChatStreamEvent =
   | { type: 'final'; message: MessageDTO }
   /** Terminal error (the stream ends after this). */
   | { type: 'error'; code: ApiErrorCode | 'all_providers_failed'; message: string };
+
+/* ------------------------------------------------------------------------------------------------
+ * The model in the user's browser
+ *   GET  /api/conversations/:id/messages/:messageId/browser-prompt  -> BrowserPromptDTO
+ *   POST /api/conversations/:id/messages/:messageId/browser-answer  BrowserAnswerRequest -> BrowserAnswerResponse
+ *
+ * When no AI model on the server could answer, the answer is "passages only". A small model the
+ * user installed in their browser can then write an answer from those same passages, on their own
+ * device. The server builds the prompt (so documents stay delimited as untrusted data) and checks
+ * what comes back like any other answer, plus a quotes-only rule. Both routes answer 409 `conflict` unless the
+ * message is a complete "passages only" answer, and 404 for anyone else's message.
+ * ---------------------------------------------------------------------------------------------- */
+
+export interface BrowserPromptDTO {
+  system: string;
+  /** The user turn: numbered sources, then the question. */
+  prompt: string;
+  /** Upper bound for the answer length. */
+  maxNewTokens: number;
+}
+
+export interface BrowserAnswerRequest {
+  /** What the browser model wrote (at most 6,000 characters). */
+  text: string;
+  /** Label shown under the answer, e.g. "Qwen2.5 0.5B (in your browser)". Letters, digits, spaces and . : ( ) / - only; at most 80 characters. */
+  model: string;
+}
+
+export interface BrowserAnswerResponse {
+  /**
+   * true: the answer passed the checks and replaced the passages. The model in the browser is tiny,
+   * so it may only quote: every sentence has to be in the passage it cites, word for word.
+   * false: it had no usable citations, gave a figure that is not in the passage it cited, changed
+   * the wording, or said the passages don't answer the question, so the "passages only" answer was
+   * kept.
+   */
+  accepted: boolean;
+  /** The message as it is stored now. */
+  message: MessageDTO;
+  /** Plain-language reason when not accepted. */
+  reason: string | null;
+}
 
 /* ------------------------------------------------------------------------------------------------
  * System status & local model management

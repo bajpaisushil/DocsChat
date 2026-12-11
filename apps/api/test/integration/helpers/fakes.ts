@@ -231,7 +231,7 @@ export function fakeIngest(overrides: Partial<IngestFns> = {}): IngestFns {
  * Answering fake: real retrieval-free lookup of the user's current chunks, scripted output.
  * ---------------------------------------------------------------------------------------------- */
 
-export type AnswerScript = 'answer' | 'hang-after-delta' | 'throw';
+export type AnswerScript = 'answer' | 'hang-after-delta' | 'throw' | 'passages';
 
 async function currentPassages(input: AnswerInput): Promise<SourcePassage[]> {
   return withTenant(input.userId, async (tx) => {
@@ -292,6 +292,25 @@ export function fakeAnswerer(script: AnswerScript = 'answer'): FakeAnswerer {
       yield { type: 'sources', sources };
       yield { type: 'status', stage: 'reading', detail: `Reading ${sources.length} passages` };
       yield { type: 'status', stage: 'generating' };
+      if (state.script === 'passages') {
+        // What the real pipeline stores when no model is reachable: quoted passages, every one cited.
+        const content = sources.map((s) => `> ${s.content.trim().split('\n').join(' ')} [${s.marker}]`).join('\n\n');
+        yield { type: 'provider', provider: 'extractive', model: 'extractive' };
+        yield { type: 'delta', text: content };
+        yield {
+          type: 'result',
+          result: {
+            content,
+            answerStatus: 'passages_only',
+            provider: 'extractive',
+            model: 'extractive',
+            fallbackReason: 'No AI model was reachable.',
+            citations: sources,
+            verification: { status: 'passages_only', checkedSentences: 0, flagged: [], notes: [] },
+          },
+        };
+        return;
+      }
       yield { type: 'provider', provider: 'anthropic', model: 'Fake Claude' };
       yield { type: 'delta', text: 'The answer is 42 [1].' };
       if (state.script === 'hang-after-delta') {

@@ -228,7 +228,7 @@ export function toCitationDTO(row: CitationRow): CitationDTO {
   };
 }
 
-const PROVIDERS: readonly ProviderId[] = ['anthropic', 'openai', 'xai', 'groq', 'ollama', 'extractive'];
+const PROVIDERS: readonly ProviderId[] = ['anthropic', 'openai', 'xai', 'groq', 'ollama', 'browser', 'extractive'];
 
 function toVerification(value: unknown): VerificationDTO | null {
   if (!isRecord(value) || typeof value.status !== 'string') return null;
